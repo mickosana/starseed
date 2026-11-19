@@ -387,25 +387,37 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       const container = mountRef.current;
       if (!container) return;
 
-      // Detect Software WebGL cleanly per threejs skill
+      // Detect Software WebGL and Android TV / mobile tile GPUs
+      let gpuRendererName = '';
       const isSoftwareGl = (() => {
         try {
           const gl = document.createElement('canvas').getContext('webgl2');
           if (!gl) return true;
           const ext = gl.getExtension('WEBGL_debug_renderer_info');
           const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-          const gpu = String(gl.getParameter(param));
+          gpuRendererName = String(gl.getParameter(param) || '');
           gl.getExtension('WEBGL_lose_context')?.loseContext();
-          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpuRendererName);
         } catch {
           return true;
         }
       })();
 
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isTvOrMobileGpu =
+        /Android|TV|AFT|BRAVIA|MIBOX|SHIELD|WebView|; wv\)/i.test(ua) ||
+        /Mali|Adreno|PowerVR|VideoCore|Tegra|Vivante|Apple GPU/i.test(gpuRendererName);
+
+      let currentPixelRatio = isSoftwareGl
+        ? 1
+        : isTvOrMobileGpu
+          ? 1
+          : Math.min(window.devicePixelRatio || 1, 1.5);
+
       let renderer: THREE.WebGLRenderer;
       try {
         renderer = new THREE.WebGLRenderer({
-          antialias: !isSoftwareGl,
+          antialias: !isSoftwareGl && !isTvOrMobileGpu,
           powerPreference: 'high-performance',
         });
       } catch {
@@ -416,9 +428,9 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.12;
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(currentPixelRatio);
       renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = isTvOrMobileGpu ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
       renderer.setSize(container.clientWidth, container.clientHeight);
       container.appendChild(renderer.domElement);
 
@@ -434,9 +446,9 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         levelNumber % 4 === 3 ? 0x22264b : levelNumber % 2 === 0 ? 0x1e5c4d : 0x2c6e49
       );
       scene.background = skyColor;
-      scene.fog = new THREE.FogExp2(skyColor.getHex(), 0.017);
+      scene.fog = new THREE.FogExp2(skyColor.getHex(), 0.018);
 
-      // Mandatory Studio Environment Map for metallic acorns & stars
+      // Studio Environment Map for metallic acorns & stars
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environment = envTex;
@@ -446,7 +458,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         58,
         Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
         0.1,
-        140
+        78
       );
       camera.position.set(0, 3.8, 6.2);
 
@@ -457,13 +469,14 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
       sunLight.position.set(14, 24, 12);
       sunLight.castShadow = !isSoftwareGl;
-      sunLight.shadow.mapSize.set(1024, 1024);
+      const shadowRes = isTvOrMobileGpu ? 512 : 1024;
+      sunLight.shadow.mapSize.set(shadowRes, shadowRes);
       sunLight.shadow.camera.near = 2;
-      sunLight.shadow.camera.far = 75;
-      sunLight.shadow.camera.left = -16;
-      sunLight.shadow.camera.right = 16;
-      sunLight.shadow.camera.top = 22;
-      sunLight.shadow.camera.bottom = -14;
+      sunLight.shadow.camera.far = 65;
+      sunLight.shadow.camera.left = -14;
+      sunLight.shadow.camera.right = 14;
+      sunLight.shadow.camera.top = 20;
+      sunLight.shadow.camera.bottom = -12;
       sunLight.shadow.bias = -0.0005;
       sunLight.shadow.normalBias = 0.02;
       scene.add(sunLight);
@@ -474,9 +487,9 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       scene.add(rimLight);
 
       // Forest Ground Terrain extending wide beyond trail (never boxed in!)
-      const maxAniso = renderer.capabilities.getMaxAnisotropy();
+      const maxAniso = isTvOrMobileGpu ? 2 : renderer.capabilities.getMaxAnisotropy();
       const groundTex = createForestGroundTexture(maxAniso);
-      const groundGeo = new THREE.PlaneGeometry(76, TRAIL_LENGTH + 60);
+      const groundGeo = new THREE.PlaneGeometry(72, TRAIL_LENGTH + 60);
       const groundMat = new THREE.MeshStandardMaterial({
         map: groundTex,
         roughness: 0.92,
@@ -488,21 +501,21 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       ground.receiveShadow = true;
       scene.add(ground);
 
-      // Instanced Forest Trees lining the trail & horizon (3-part composite instancing: trunk + lower canopy + upper canopy)
-      const treeCount = 220;
-      const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.4, 8);
+      // Instanced Forest Trees lining the trail & horizon (3-part composite instancing)
+      const treeCount = isTvOrMobileGpu ? 136 : 190;
+      const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.4, 6);
       trunkGeo.translate(0, 1.2, 0);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.95 });
       const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-      trunkInst.castShadow = !isSoftwareGl;
+      trunkInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
 
-      const lowerConeGeo = new THREE.ConeGeometry(1.55, 2.9, 9);
+      const lowerConeGeo = new THREE.ConeGeometry(1.55, 2.9, 7);
       lowerConeGeo.translate(0, 3.2, 0);
       const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02 });
       const lowerConeInst = new THREE.InstancedMesh(lowerConeGeo, foliageMat, treeCount);
-      lowerConeInst.castShadow = !isSoftwareGl;
+      lowerConeInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
 
-      const upperConeGeo = new THREE.ConeGeometry(1.12, 2.35, 9);
+      const upperConeGeo = new THREE.ConeGeometry(1.12, 2.35, 7);
       upperConeGeo.translate(0, 4.75, 0);
       const upperConeInst = new THREE.InstancedMesh(upperConeGeo, foliageMat, treeCount);
 
@@ -515,10 +528,10 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
 
       for (let i = 0; i < treeCount; i++) {
         const side = i % 2 === 0 ? -1 : 1;
-        const distFromTrail = 5.4 + rand() * 24;
+        const distFromTrail = 5.4 + rand() * 22;
         const tx = side * distFromTrail;
-        const tz = 10 - rand() * (TRAIL_LENGTH + 35);
-        const s = 0.85 + rand() * 0.45; // ±15%+ organic scale variation
+        const tz = 10 - rand() * (TRAIL_LENGTH + 32);
+        const s = 0.85 + rand() * 0.45;
 
         _pos.set(tx, 0, tz);
         _quat.setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0));
@@ -540,7 +553,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       scene.add(trunkInst, lowerConeInst, upperConeInst);
 
       // Ambient floating forest fireflies
-      const fireflyCount = 80;
+      const fireflyCount = isTvOrMobileGpu ? 48 : 80;
       const fireflyGeo = new THREE.BufferGeometry();
       const fireflyPositions = new Float32Array(fireflyCount * 3);
       for (let i = 0; i < fireflyCount; i++) {
@@ -551,7 +564,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
       const fireflyMat = new THREE.PointsMaterial({
         color: 0xfef08a,
-        size: 0.14,
+        size: 0.16,
         transparent: true,
         opacity: 0.8,
       });
@@ -791,6 +804,9 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       let frameId = 0;
       let lastTs = performance.now();
       let hudSyncAccum = 0;
+      let lastHudSignature = '';
+      let slowFrameScore = 0;
+      let perfDowngradeTier = 0;
 
       const afterDraw = (cb: () => void) => {
         const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -817,6 +833,25 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         const rawDt = (now - lastTs) / 1000;
         lastTs = now;
         const dt = Math.min(Math.max(rawDt, 0), 0.05);
+
+        // Adaptive GPU scaler for constrained TV boxes/sticks: if sustained < 35fps, step down pixelRatio & shadow overhead
+        if (!isSoftwareGl && perfDowngradeTier < 2 && rawDt > 0.029 && rawDt < 0.2) {
+          slowFrameScore += 1;
+          if (slowFrameScore >= 18) {
+            slowFrameScore = 0;
+            perfDowngradeTier += 1;
+            if (perfDowngradeTier === 1) {
+              currentPixelRatio = Math.min(currentPixelRatio, 0.8);
+              renderer.setPixelRatio(currentPixelRatio);
+              renderer.setSize(container.clientWidth, container.clientHeight, false);
+            } else if (perfDowngradeTier === 2) {
+              renderer.shadowMap.enabled = false;
+              sunLight.castShadow = false;
+            }
+          }
+        } else if (rawDt <= 0.022 && slowFrameScore > 0) {
+          slowFrameScore = Math.max(0, slowFrameScore - 0.5);
+        }
 
         const sim = simRef.current;
         const pausedOrModal =
@@ -1003,18 +1038,25 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
 
             for (const c of collectibles) {
               if (c.collected) continue;
+              // Skip animation/distance work for collectibles behind camera or hidden in fog
+              if (!c.magnetized && (c.z > sim.playerZ + 8 || c.z < sim.playerZ - 58)) {
+                continue;
+              }
               c.phase += dt * 3.2;
               c.mesh.rotation.y += dt * 2.2;
               c.y = c.baseY + Math.sin(c.phase) * 0.16;
 
-              const dist = Math.hypot(
-                c.x - sim.playerX,
-                c.y - (sim.playerY + 0.85),
-                c.z - sim.playerZ
-              );
+              const dz = c.z - sim.playerZ;
+              if (c.magnetized || Math.abs(dz) < 4.5) {
+                const dist = Math.hypot(
+                  c.x - sim.playerX,
+                  c.y - (sim.playerY + 0.85),
+                  dz
+                );
 
-              if (dist < collectRadius && (isGrabbingNow || dist < 1.15)) {
-                c.magnetized = true;
+                if (dist < collectRadius && (isGrabbingNow || dist < 1.15)) {
+                  c.magnetized = true;
+                }
               }
 
               if (c.magnetized) {
@@ -1130,9 +1172,11 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         hero.leafSprout.rotation.z = Math.sin(now * 0.008) * 0.18;
         hero.shadowPlane.scale.setScalar(Math.max(0.45, 1 - sim.playerY * 0.2));
 
-        // Update sun shadow window to follow Pip smoothly down the forest
-        sunLight.position.set(sim.playerX + 14, 24, sim.playerZ + 12);
-        sunLight.target.position.set(sim.playerX, 0, sim.playerZ - 6);
+        // Update sun shadow window smoothly in quantized steps to reduce shadow shimmer & overhead
+        if (Math.abs(sunLight.target.position.z - sim.playerZ) > 1.5) {
+          sunLight.position.set(sim.playerX + 14, 24, sim.playerZ + 12);
+          sunLight.target.position.set(sim.playerX, 0, sim.playerZ - 6);
+        }
 
         // Update 3D burst particles
         for (const p of particles3D) {
@@ -1166,27 +1210,33 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         camera.lookAt(sim.playerX * 0.65, 1.15 + sim.playerY * 0.35, sim.playerZ - 7.5);
 
         const targetFov = 56 + Math.min(7, sim.forwardSpeed * 0.55);
-        if (Math.abs(camera.fov - targetFov) > 0.1) {
+        if (Math.abs(camera.fov - targetFov) > 0.25) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 5, dt);
           camera.updateProjectionMatrix();
         }
 
-        // Sync HUD every ~80ms (decoupled from 60fps render loop!)
+        // Sync HUD every ~100ms ONLY when values actually change (avoids useless React re-renders on TV CPUs)
         hudSyncAccum += dt;
-        if (hudSyncAccum >= 0.08) {
+        if (hudSyncAccum >= 0.1) {
           hudSyncAccum = 0;
           const pct = Math.min(100, Math.max(0, Math.round((-sim.playerZ / TRAIL_LENGTH) * 100)));
-          callbacksRef.current.onHudUpdate({
-            hearts: sim.hearts,
-            maxHearts: MAX_HEARTS,
-            berriesCollected: sim.berriesCollected,
-            berriesTotal: sim.berriesTotal,
-            score: sim.score,
-            progressPct: pct,
-            isRunning: sim.forwardSpeed > 1.2,
-            isGrabbing: sim.grabTimer > 0,
-            actionLabel: sim.actionBanner,
-          });
+          const isRunning = sim.forwardSpeed > 1.2;
+          const isGrabbing = sim.grabTimer > 0;
+          const sig = `${sim.hearts}|${sim.berriesCollected}|${sim.score}|${pct}|${isRunning}|${isGrabbing}|${sim.actionBanner}`;
+          if (sig !== lastHudSignature) {
+            lastHudSignature = sig;
+            callbacksRef.current.onHudUpdate({
+              hearts: sim.hearts,
+              maxHearts: MAX_HEARTS,
+              berriesCollected: sim.berriesCollected,
+              berriesTotal: sim.berriesTotal,
+              score: sim.score,
+              progressPct: pct,
+              isRunning,
+              isGrabbing,
+              actionLabel: sim.actionBanner,
+            });
+          }
         }
 
         renderer.render(scene, camera);

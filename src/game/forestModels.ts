@@ -285,51 +285,55 @@ export function createHeroExplorer(shadowTex: THREE.CanvasTexture): HeroRig {
   };
 }
 
-export function createFallenLogObstacle(): THREE.Group {
-  const group = new THREE.Group();
-  const barkMat = new THREE.MeshStandardMaterial({
-    color: 0x6b3e26,
-    roughness: 0.92,
-    metalness: 0.02,
-  });
-  const endMat = new THREE.MeshStandardMaterial({
-    color: 0xd9a066,
-    roughness: 0.78,
-    metalness: 0.02,
-  });
-  const mossMat = new THREE.MeshStandardMaterial({
-    color: 0x4ade80,
-    roughness: 0.65,
-    metalness: 0.0,
-  });
+// Shared geometry & material cache so dozens of trail collectibles/obstacles
+// reuse GPU buffers & shader programs instead of creating per-instance allocations.
+let logAssets: {
+  barkMat: THREE.MeshStandardMaterial;
+  endMat: THREE.MeshStandardMaterial;
+  mossMat: THREE.MeshStandardMaterial;
+  logGeo: THREE.CylinderGeometry;
+  capGeo: THREE.CircleGeometry;
+  mossGeo1: THREE.SphereGeometry;
+  mossGeo2: THREE.SphereGeometry;
+} | null = null;
 
-  // Main horizontal log
-  const log = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 2.35, 14), barkMat);
+export function createFallenLogObstacle(): THREE.Group {
+  if (!logAssets) {
+    logAssets = {
+      barkMat: new THREE.MeshStandardMaterial({ color: 0x6b3e26, roughness: 0.92, metalness: 0.02 }),
+      endMat: new THREE.MeshStandardMaterial({ color: 0xd9a066, roughness: 0.78, metalness: 0.02 }),
+      mossMat: new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.65, metalness: 0.0 }),
+      logGeo: new THREE.CylinderGeometry(0.42, 0.45, 2.35, 10),
+      capGeo: new THREE.CircleGeometry(0.39, 10),
+      mossGeo1: new THREE.SphereGeometry(0.28, 8, 6),
+      mossGeo2: new THREE.SphereGeometry(0.22, 8, 6),
+    };
+  }
+  const group = new THREE.Group();
+
+  const log = new THREE.Mesh(logAssets.logGeo, logAssets.barkMat);
   log.rotation.z = Math.PI / 2;
   log.position.y = 0.42;
   log.castShadow = true;
   log.receiveShadow = true;
   group.add(log);
 
-  // Cut end caps
-  const capGeo = new THREE.CircleGeometry(0.39, 12);
-  const leftCap = new THREE.Mesh(capGeo, endMat);
+  const leftCap = new THREE.Mesh(logAssets.capGeo, logAssets.endMat);
   leftCap.rotation.y = -Math.PI / 2;
   leftCap.position.set(-1.18, 0.42, 0);
   group.add(leftCap);
 
-  const rightCap = new THREE.Mesh(capGeo, endMat);
+  const rightCap = new THREE.Mesh(logAssets.capGeo, logAssets.endMat);
   rightCap.rotation.y = Math.PI / 2;
   rightCap.position.set(1.18, 0.42, 0);
   group.add(rightCap);
 
-  // Mossy tufts on top so kids clearly see it's a forest hurdle to jump over
-  const moss1 = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), mossMat);
+  const moss1 = new THREE.Mesh(logAssets.mossGeo1, logAssets.mossMat);
   moss1.scale.set(1.6, 0.4, 0.9);
   moss1.position.set(-0.4, 0.82, 0.05);
   group.add(moss1);
 
-  const moss2 = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), mossMat);
+  const moss2 = new THREE.Mesh(logAssets.mossGeo2, logAssets.mossMat);
   moss2.scale.set(1.3, 0.4, 0.8);
   moss2.position.set(0.5, 0.81, -0.04);
   group.add(moss2);
@@ -337,33 +341,43 @@ export function createFallenLogObstacle(): THREE.Group {
   return group;
 }
 
-export function createBoulderObstacle(): THREE.Group {
-  const group = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    roughness: 0.88,
-    metalness: 0.06,
-    flatShading: true,
-  });
-  const mossMat = new THREE.MeshStandardMaterial({
-    color: 0x22c55e,
-    roughness: 0.7,
-    metalness: 0.0,
-  });
+let boulderAssets: {
+  stoneMat: THREE.MeshStandardMaterial;
+  mossMat: THREE.MeshStandardMaterial;
+  mainGeo: THREE.DodecahedronGeometry;
+  sideGeo: THREE.DodecahedronGeometry;
+  capGeo: THREE.SphereGeometry;
+} | null = null;
 
-  const mainRock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 0), stoneMat);
+export function createBoulderObstacle(): THREE.Group {
+  if (!boulderAssets) {
+    boulderAssets = {
+      stoneMat: new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        roughness: 0.88,
+        metalness: 0.06,
+        flatShading: true,
+      }),
+      mossMat: new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7, metalness: 0.0 }),
+      mainGeo: new THREE.DodecahedronGeometry(0.68, 0),
+      sideGeo: new THREE.DodecahedronGeometry(0.36, 0),
+      capGeo: new THREE.SphereGeometry(0.42, 8, 6),
+    };
+  }
+  const group = new THREE.Group();
+
+  const mainRock = new THREE.Mesh(boulderAssets.mainGeo, boulderAssets.stoneMat);
   mainRock.position.y = 0.54;
   mainRock.scale.set(1.2, 0.86, 1.0);
   mainRock.castShadow = true;
   mainRock.receiveShadow = true;
   group.add(mainRock);
 
-  const sideRock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), stoneMat);
+  const sideRock = new THREE.Mesh(boulderAssets.sideGeo, boulderAssets.stoneMat);
   sideRock.position.set(0.55, 0.28, 0.22);
-  sideRock.castShadow = true;
   group.add(sideRock);
 
-  const mossCap = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), mossMat);
+  const mossCap = new THREE.Mesh(boulderAssets.capGeo, boulderAssets.mossMat);
   mossCap.position.set(-0.1, 0.98, 0);
   mossCap.scale.set(1.1, 0.3, 0.9);
   group.add(mossCap);
@@ -371,38 +385,50 @@ export function createBoulderObstacle(): THREE.Group {
   return group;
 }
 
-export function createBounceMushroom(): THREE.Group {
-  const group = new THREE.Group();
-  const stemMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
-  const capMat = new THREE.MeshStandardMaterial({
-    color: 0xf43f5e,
-    roughness: 0.35,
-    emissive: 0x9f1239,
-    emissiveIntensity: 0.22,
-  });
-  const spotMat = new THREE.MeshStandardMaterial({
-    color: 0xfffbeb,
-    roughness: 0.4,
-    emissive: 0xfef08a,
-    emissiveIntensity: 0.35,
-  });
+let mushroomAssets: {
+  stemMat: THREE.MeshStandardMaterial;
+  capMat: THREE.MeshStandardMaterial;
+  spotMat: THREE.MeshStandardMaterial;
+  stemGeo: THREE.CylinderGeometry;
+  capGeo: THREE.SphereGeometry;
+  spotGeo: THREE.SphereGeometry;
+} | null = null;
 
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.46, 12), stemMat);
+export function createBounceMushroom(): THREE.Group {
+  if (!mushroomAssets) {
+    mushroomAssets = {
+      stemMat: new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 }),
+      capMat: new THREE.MeshStandardMaterial({
+        color: 0xf43f5e,
+        roughness: 0.35,
+        emissive: 0x9f1239,
+        emissiveIntensity: 0.22,
+      }),
+      spotMat: new THREE.MeshStandardMaterial({
+        color: 0xfffbeb,
+        roughness: 0.4,
+        emissive: 0xfef08a,
+        emissiveIntensity: 0.35,
+      }),
+      stemGeo: new THREE.CylinderGeometry(0.24, 0.32, 0.46, 10),
+      capGeo: new THREE.SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      spotGeo: new THREE.SphereGeometry(0.11, 6, 6),
+    };
+  }
+  const group = new THREE.Group();
+
+  const stem = new THREE.Mesh(mushroomAssets.stemGeo, mushroomAssets.stemMat);
   stem.position.y = 0.23;
-  stem.castShadow = true;
   group.add(stem);
 
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.62, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    capMat
-  );
+  const cap = new THREE.Mesh(mushroomAssets.capGeo, mushroomAssets.capMat);
   cap.position.y = 0.42;
   cap.castShadow = true;
   group.add(cap);
 
   for (let i = 0; i < 4; i++) {
     const ang = (i * Math.PI) / 2 + 0.4;
-    const spot = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), spotMat);
+    const spot = new THREE.Mesh(mushroomAssets.spotGeo, mushroomAssets.spotMat);
     spot.position.set(Math.cos(ang) * 0.36, 0.68, Math.sin(ang) * 0.36);
     spot.scale.y = 0.5;
     group.add(spot);
@@ -411,89 +437,110 @@ export function createBounceMushroom(): THREE.Group {
   return group;
 }
 
+let starberryAssets: {
+  starGeo: THREE.ExtrudeGeometry;
+  leafGeo: THREE.SphereGeometry;
+  ringGeo: THREE.TorusGeometry;
+  starMat: THREE.MeshStandardMaterial;
+  leafMat: THREE.MeshStandardMaterial;
+  ringMat: THREE.MeshBasicMaterial;
+} | null = null;
+
 export function createStarberryCollectible(): THREE.Group {
-  const group = new THREE.Group();
+  if (!starberryAssets) {
+    const shape = new THREE.Shape();
+    const outer = 0.38;
+    const inner = 0.18;
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? outer : inner;
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
 
-  // Extruded 5-point Star
-  const shape = new THREE.Shape();
-  const outer = 0.38;
-  const inner = 0.18;
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? outer : inner;
-    const a = (i * Math.PI) / 5 - Math.PI / 2;
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
+    const starGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.12,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.04,
+      bevelSegments: 1,
+    });
+    starGeo.center();
+
+    starberryAssets = {
+      starGeo,
+      leafGeo: new THREE.SphereGeometry(0.1, 6, 6),
+      ringGeo: new THREE.TorusGeometry(0.46, 0.025, 6, 16),
+      starMat: new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        roughness: 0.25,
+        metalness: 0.65,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.35,
+      }),
+      leafMat: new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.45 }),
+      ringMat: new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.5 }),
+    };
   }
-  shape.closePath();
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.12,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
-    bevelSegments: 2,
-  });
-  geo.center();
-
-  const starMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    roughness: 0.22,
-    metalness: 0.68,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.35,
-  });
-  const starMesh = new THREE.Mesh(geo, starMat);
-  starMesh.castShadow = true;
+  const group = new THREE.Group();
+  const starMesh = new THREE.Mesh(starberryAssets.starGeo, starberryAssets.starMat);
   group.add(starMesh);
 
-  const leaf = new THREE.Mesh(
-    new THREE.SphereGeometry(0.1, 8, 8),
-    new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.45 })
-  );
+  const leaf = new THREE.Mesh(starberryAssets.leafGeo, starberryAssets.leafMat);
   leaf.position.set(0.08, 0.38, 0);
   leaf.scale.set(1.4, 0.45, 0.8);
   group.add(leaf);
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.025, 8, 24),
-    new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.5 })
-  );
+  const ring = new THREE.Mesh(starberryAssets.ringGeo, starberryAssets.ringMat);
   ring.rotation.x = Math.PI / 2;
   group.add(ring);
 
   return group;
 }
 
-export function createGoldenAcornCollectible(): THREE.Group {
-  const group = new THREE.Group();
-  const nutMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    metalness: 0.82,
-    roughness: 0.18,
-    emissive: 0xb45309,
-    emissiveIntensity: 0.3,
-  });
-  const capMat = new THREE.MeshStandardMaterial({
-    color: 0x78350f,
-    roughness: 0.72,
-    metalness: 0.12,
-  });
+let acornAssets: {
+  nutGeo: THREE.SphereGeometry;
+  capGeo: THREE.SphereGeometry;
+  stemGeo: THREE.CylinderGeometry;
+  nutMat: THREE.MeshStandardMaterial;
+  capMat: THREE.MeshStandardMaterial;
+} | null = null;
 
-  const nut = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), nutMat);
+export function createGoldenAcornCollectible(): THREE.Group {
+  if (!acornAssets) {
+    acornAssets = {
+      nutGeo: new THREE.SphereGeometry(0.28, 10, 8),
+      capGeo: new THREE.SphereGeometry(0.31, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      stemGeo: new THREE.CylinderGeometry(0.035, 0.04, 0.18, 6),
+      nutMat: new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        metalness: 0.8,
+        roughness: 0.2,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.3,
+      }),
+      capMat: new THREE.MeshStandardMaterial({
+        color: 0x78350f,
+        roughness: 0.72,
+        metalness: 0.12,
+      }),
+    };
+  }
+  const group = new THREE.Group();
+
+  const nut = new THREE.Mesh(acornAssets.nutGeo, acornAssets.nutMat);
   nut.scale.set(0.95, 1.25, 0.95);
-  nut.castShadow = true;
   group.add(nut);
 
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.31, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
-    capMat
-  );
+  const cap = new THREE.Mesh(acornAssets.capGeo, acornAssets.capMat);
   cap.position.y = 0.14;
   group.add(cap);
 
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.18, 8), capMat);
+  const stem = new THREE.Mesh(acornAssets.stemGeo, acornAssets.capMat);
   stem.position.y = 0.44;
   group.add(stem);
 

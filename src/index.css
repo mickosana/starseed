@@ -79,17 +79,14 @@
 
 .animate-title-backdrop {
   animation: title-backdrop-drift 22s ease-in-out infinite alternate;
-  will-change: transform;
 }
 
 .animate-title-sunbeam {
   animation: title-sunbeam-sway 9s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 .animate-title-logo {
   animation: title-logo-float 5.5s ease-in-out infinite;
-  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

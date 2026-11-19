@@ -73,6 +73,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     startBtnRef.current?.focus();
   }, []);
 
+  const isConstrainedTv =
+    typeof navigator !== 'undefined' &&
+    /Android|TV|AFT|BRAVIA|MIBOX|SHIELD|WebView|; wv\)/i.test(navigator.userAgent);
+
   // Live animated fireflies, pollen motes, and drifting forest leaves behind the menu
   useEffect(() => {
     const canvas = particleCanvasRef.current;
@@ -82,31 +86,67 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // Pre-render 2 tiny glow sprites once instead of allocating 24 radial gradients every frame
+    const createGlowSprite = (warm: boolean) => {
+      const sprite = document.createElement('canvas');
+      sprite.width = 32;
+      sprite.height = 32;
+      const sctx = sprite.getContext('2d');
+      if (sctx) {
+        const grad = sctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        if (warm) {
+          grad.addColorStop(0, 'rgba(254, 240, 138, 1)');
+          grad.addColorStop(0.35, 'rgba(250, 204, 21, 0.45)');
+          grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(167, 243, 208, 0.95)');
+          grad.addColorStop(0.35, 'rgba(52, 211, 153, 0.38)');
+          grad.addColorStop(1, 'rgba(52, 211, 153, 0)');
+        }
+        sctx.fillStyle = grad;
+        sctx.fillRect(0, 0, 32, 32);
+      }
+      return sprite;
+    };
+
+    const warmSprite = createGlowSprite(true);
+    const coolSprite = createGlowSprite(false);
+
     let width = 0;
     let height = 0;
+    let scaleX = 1;
+    let scaleY = 1;
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const maxCanvasW = isConstrainedTv ? 720 : 1280;
+      const targetScale = isConstrainedTv
+        ? Math.min(1, maxCanvasW / width)
+        : Math.min(window.devicePixelRatio || 1, 1.5, maxCanvasW / width);
+      canvas.width = Math.max(1, Math.round(width * targetScale));
+      canvas.height = Math.max(1, Math.round(height * targetScale));
+      scaleX = canvas.width / width;
+      scaleY = canvas.height / height;
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     };
     resize();
     window.addEventListener('resize', resize);
 
-    const fireflies = Array.from({ length: 24 }, (_, i) => ({
+    const fireflyCount = isConstrainedTv ? 12 : 20;
+    const leafCount = isConstrainedTv ? 5 : 8;
+
+    const fireflies = Array.from({ length: fireflyCount }, (_, i) => ({
       x: ((i * 97) % 100) / 100,
       y: ((i * 53 + 17) % 100) / 100,
-      r: 2.2 + (i % 4) * 1.1,
+      r: 2.4 + (i % 4) * 1.1,
       speedX: (0.008 + (i % 5) * 0.003) * (i % 2 === 0 ? 1 : -1),
       speedY: 0.006 + (i % 4) * 0.0025,
       phase: i * 0.85,
       warm: i % 3 !== 0,
     }));
 
-    const leaves = Array.from({ length: 10 }, (_, i) => ({
+    const leaves = Array.from({ length: leafCount }, (_, i) => ({
       x: ((i * 83 + 11) % 100) / 100,
       y: ((i * 37) % 100) / 100,
       size: 6 + (i % 4) * 2.2,
@@ -120,15 +160,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
     let rafId = 0;
     let lastTs = performance.now();
+    const minFrameMs = isConstrainedTv ? 33 : 16;
 
     const draw = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+      rafId = window.requestAnimationFrame(draw);
+      const elapsedMs = now - lastTs;
+      if (elapsedMs < minFrameMs) return;
+
+      const dt = Math.min(0.06, Math.max(0, elapsedMs / 1000));
       lastTs = now;
       const t = now * 0.001;
 
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      // Draw pulsing fireflies mostly illuminating the forest valley
+      // Blit pre-rendered glow sprites for zero per-frame gradient allocation
       for (const f of fireflies) {
         f.x = (f.x + f.speedX * dt + 1) % 1;
         f.y = (f.y - f.speedY * dt + 1) % 1;
@@ -137,23 +183,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.4 + f.phase));
 
         const glowR = f.r * 5.2;
-        const grad = ctx.createRadialGradient(px, py, 0, px, py, glowR);
-        if (f.warm) {
-          grad.addColorStop(0, `rgba(254, 240, 138, ${0.9 * pulse})`);
-          grad.addColorStop(0.35, `rgba(250, 204, 21, ${0.42 * pulse})`);
-          grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
-        } else {
-          grad.addColorStop(0, `rgba(167, 243, 208, ${0.85 * pulse})`);
-          grad.addColorStop(0.35, `rgba(52, 211, 153, ${0.35 * pulse})`);
-          grad.addColorStop(1, 'rgba(52, 211, 153, 0)');
-        }
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(px, py, glowR, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = pulse * 0.92;
+        ctx.drawImage(
+          f.warm ? warmSprite : coolSprite,
+          px - glowR,
+          py - glowR,
+          glowR * 2,
+          glowR * 2
+        );
       }
 
-      // Draw gently drifting woodland leaves
+      // Draw gently drifting woodland leaves without save/restore stack churn
+      ctx.globalAlpha = 1;
       for (const leaf of leaves) {
         leaf.y += leaf.speedY * dt;
         if (leaf.y > 1.06) {
@@ -164,17 +205,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         const px = leaf.x * width + Math.sin(t * 1.3 + leaf.phase) * leaf.swayAmp;
         const py = leaf.y * height;
 
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(leaf.rot);
+        const cos = Math.cos(leaf.rot);
+        const sin = Math.sin(leaf.rot);
+        ctx.setTransform(
+          cos * scaleX,
+          sin * scaleY,
+          -sin * scaleX,
+          cos * scaleY,
+          px * scaleX,
+          py * scaleY
+        );
         ctx.fillStyle = leaf.gold ? 'rgba(251, 191, 36, 0.55)' : 'rgba(110, 231, 183, 0.5)';
         ctx.beginPath();
         ctx.ellipse(0, 0, leaf.size, leaf.size * 0.48, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
-
-      rafId = window.requestAnimationFrame(draw);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     };
 
     rafId = window.requestAnimationFrame(draw);
@@ -182,7 +228,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [isConstrainedTv]);
 
   const getMaxCol = (row: number) => {
     if (row === 0) return 2;
@@ -298,18 +344,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0E2720] flex flex-col justify-between">
-      {/* Generated Key Art Backdrop with Slow Living Camera Drift & Resilient Fallback */}
+      {/* Generated Key Art Backdrop (static on constrained TVs to avoid full-screen JPEG re-rasterization) */}
       {!imgFailed ? (
         <img
           src="/src/assets/images/title_starlight_valley_1795073449001.jpg"
           alt="Starseed Valley 3D forest adventure"
           referrerPolicy="no-referrer"
+          decoding="async"
           onError={() => setImgFailed(true)}
-          className="animate-title-backdrop absolute inset-0 w-full h-full object-cover object-right select-none pointer-events-none"
+          className={`${
+            isConstrainedTv ? '' : 'animate-title-backdrop '
+          }absolute inset-0 w-full h-full object-cover object-right select-none pointer-events-none`}
         />
       ) : (
         <div
-          className="animate-title-backdrop absolute inset-0 pointer-events-none"
+          className={`${
+            isConstrainedTv ? '' : 'animate-title-backdrop '
+          }absolute inset-0 pointer-events-none`}
           style={{
             background:
               'radial-gradient(circle at 75% 45%, #34D399 0%, #0E4D3D 45%, #0B1F1A 100%)',
@@ -326,15 +377,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             'linear-gradient(180deg, rgba(254, 240, 138, 0.24) 0%, rgba(167, 243, 208, 0.08) 55%, rgba(16, 185, 129, 0) 100%)',
         }}
       />
-      <div
-        aria-hidden="true"
-        className="animate-title-sunbeam absolute -top-24 right-[30%] w-32 sm:w-52 h-[135%] pointer-events-none"
-        style={{
-          animationDelay: '-4.2s',
-          background:
-            'linear-gradient(180deg, rgba(253, 224, 71, 0.18) 0%, rgba(52, 211, 153, 0.06) 60%, rgba(16, 185, 129, 0) 100%)',
-        }}
-      />
+      {!isConstrainedTv && (
+        <div
+          aria-hidden="true"
+          className="animate-title-sunbeam absolute -top-24 right-[30%] w-32 sm:w-52 h-[135%] pointer-events-none"
+          style={{
+            animationDelay: '-4.2s',
+            background:
+              'linear-gradient(180deg, rgba(253, 224, 71, 0.18) 0%, rgba(52, 211, 153, 0.06) 60%, rgba(16, 185, 129, 0) 100%)',
+          }}
+        />
+      )}
 
       {/* Measured contrast scrim over left negative-space region */}
       <div
