@@ -24,13 +24,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # The ubuntu-latest runner ships an Android SDK (ANDROID_HOME). android-actions/setup-android@v3 asks for the
+      # obsolete "tools" package, which cmdline-tools 16 no longer has, so use the preinstalled SDK directly.
       - name: Accept Android SDK licenses & install API 36
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          SDKMANAGER="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)"
+          echo "sdk_dir=$SDK_DIR" && echo "sdkmanager=$SDKMANAGER"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
