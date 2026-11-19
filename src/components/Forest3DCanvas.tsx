@@ -1054,7 +1054,8 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
                 true,
                 flagsRef.current.ageTier,
                 flagsRef.current.track,
-                levelNumber * 73 + 11
+                levelNumber * 73 + 11,
+                levelNumber
               );
               callbacksRef.current.onOpenPuzzle(puzzle);
             }
@@ -1068,7 +1069,8 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
                 false,
                 flagsRef.current.ageTier,
                 flagsRef.current.track,
-                levelNumber * 131 + 29
+                levelNumber * 131 + 29,
+                levelNumber
               );
               callbacksRef.current.onOpenPuzzle(puzzle);
             }

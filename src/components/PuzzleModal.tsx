@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
+import { DIFFICULTY_PROFILES } from '../game/curriculum';
 import { GatePuzzle } from '../game/types';
 import { GamepadDirection, useGamepadNavigation } from '../game/useGamepad';
 import {
@@ -56,6 +57,10 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   const [heardText, setHeardText] = useState<string>('');
   const [voiceFeedback, setVoiceFeedback] = useState<string>('');
 
+  const speechRate = puzzle.difficultyTier
+    ? DIFFICULTY_PROFILES[puzzle.difficultyTier].speechRate
+    : 0.94;
+
   const readPromptAloud = useCallback(() => {
     soundEngine.unlock();
     recognitionRef.current?.stop();
@@ -63,6 +68,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
     setVoiceFeedback('');
     const spoken = buildSpokenPuzzlePrompt(puzzle);
     speakText(spoken, {
+      rate: speechRate,
       onLoading: () => {
         setIsLoadingVoice(true);
         setIsSpeaking(false);
@@ -83,7 +89,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         );
       },
     });
-  }, [puzzle]);
+  }, [puzzle, speechRate]);
 
   // Automatically read the question aloud for pre-readers when modal opens
   useEffect(() => {
@@ -109,7 +115,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         setSolved(true);
         setStatusMessage(puzzle.funFact);
         if (voiceEnabled) {
-          speakText(`Awesome! ${puzzle.funFact}`);
+          speakText(`Awesome! ${puzzle.funFact}`, { rate: speechRate });
         }
         setTimeout(() => {
           onSolved(wrongAttemptIndices.length === 0);
@@ -123,11 +129,11 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         const retryMsg = 'Good try! Listen to the hint and try another answer.';
         setStatusMessage(retryMsg);
         if (voiceEnabled) {
-          speakText(`Good try! Hint: ${puzzle.hint}`);
+          speakText(`Good try! Hint: ${puzzle.hint}`, { rate: speechRate });
         }
       }
     },
-    [solved, puzzle, voiceEnabled, onSolved, wrongAttemptIndices]
+    [solved, puzzle, voiceEnabled, speechRate, onSolved, wrongAttemptIndices]
   );
 
   const handleToggleMic = useCallback(() => {
@@ -225,7 +231,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
       soundEngine.playUiSelect();
       setShowHint((h) => {
         const next = !h;
-        if (next && voiceEnabled) speakText(`Hint: ${puzzle.hint}`);
+        if (next && voiceEnabled) speakText(`Hint: ${puzzle.hint}`, { rate: speechRate });
         return next;
       });
     } else {
@@ -234,7 +240,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
       soundEngine.playUiMove();
       onCancel();
     }
-  }, [focusSlot, readPromptAloud, handleToggleMic, handleChoose, voiceEnabled, puzzle.hint, onCancel]);
+  }, [focusSlot, readPromptAloud, handleToggleMic, handleChoose, voiceEnabled, speechRate, puzzle.hint, onCancel]);
 
   useGamepadNavigation({
     enabled: !solved,
@@ -366,13 +372,19 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
       >
         {/* Header Row */}
         <div className="flex items-center justify-between gap-4 mb-3">
-          <div className="flex items-center gap-2.5 text-sm sm:text-base font-bold text-emerald-800">
+          <div className="flex flex-wrap items-center gap-2 text-sm sm:text-base font-bold text-emerald-800">
             <CategoryIcon className="w-5 h-5 text-amber-600" />
             <span>{categoryLabel}</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
             <span className="text-slate-600 font-semibold">
               {puzzle.isBonusChest ? 'Bonus Chest' : 'Star Gate'}
             </span>
+            {puzzle.difficultyBadge && (
+              <>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-amber-800 font-bold">{puzzle.difficultyBadge}</span>
+              </>
+            )}
           </div>
 
           <button
@@ -584,7 +596,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
                 setFocusSlot(3);
                 setShowHint((h) => {
                   const next = !h;
-                  if (next && voiceEnabled) speakText(`Hint: ${puzzle.hint}`);
+                  if (next && voiceEnabled) speakText(`Hint: ${puzzle.hint}`, { rate: speechRate });
                   return next;
                 });
               }}

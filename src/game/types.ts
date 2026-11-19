@@ -89,12 +89,24 @@ export interface PuzzleChoice {
   patternToken?: PatternToken;
 }
 
+export interface DifficultyProfile {
+  tier: AgeTier;
+  label: string;
+  ageLabel: string;
+  badge: string;
+  vocabularyLevel: string;
+  summary: string;
+  speechRate: number;
+}
+
 export interface GatePuzzle {
   id: string;
   targetTileX: number;
   targetTileY: number;
   isBonusChest: boolean;
   category: 'math' | 'words' | 'science';
+  difficultyTier?: AgeTier;
+  difficultyBadge?: string;
   title: string;
   prompt: string;
   visualAid?: {

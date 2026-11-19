@@ -49,6 +49,44 @@ import {
 } from './game/types';
 
 const STATS_STORAGE_KEY = 'starseed_valley_progress_v1';
+const PREFS_STORAGE_KEY = 'starseed_valley_prefs_v1';
+
+interface UserPrefs {
+  ageTier: AgeTier;
+  track: LearningTrack;
+}
+
+function loadPrefs(): UserPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserPrefs>;
+      const validAge =
+        parsed.ageTier === 'sprout' || parsed.ageTier === 'explorer' || parsed.ageTier === 'master'
+          ? parsed.ageTier
+          : 'explorer';
+      const validTrack =
+        parsed.track === 'mixed' ||
+        parsed.track === 'math' ||
+        parsed.track === 'words' ||
+        parsed.track === 'science'
+          ? parsed.track
+          : 'mixed';
+      return { ageTier: validAge, track: validTrack };
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return { ageTier: 'explorer', track: 'mixed' };
+}
+
+function savePrefs(prefs: UserPrefs): void {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage write error
+  }
+}
 
 function loadStats(): ProgressStats {
   try {
@@ -84,9 +122,26 @@ function saveStats(stats: ProgressStats): void {
 }
 
 export default function App() {
+  const initialPrefs = useMemo(() => loadPrefs(), []);
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
-  const [ageTier, setAgeTier] = useState<AgeTier>('explorer');
-  const [track, setTrack] = useState<LearningTrack>('mixed');
+  const [ageTier, setAgeTierState] = useState<AgeTier>(initialPrefs.ageTier);
+  const [track, setTrackState] = useState<LearningTrack>(initialPrefs.track);
+
+  const setAgeTier = useCallback(
+    (nextTier: AgeTier) => {
+      setAgeTierState(nextTier);
+      savePrefs({ ageTier: nextTier, track });
+    },
+    [track]
+  );
+
+  const setTrack = useCallback(
+    (nextTrack: LearningTrack) => {
+      setTrackState(nextTrack);
+      savePrefs({ ageTier, track: nextTrack });
+    },
+    [ageTier]
+  );
   const [stats, setStats] = useState<ProgressStats>(() => loadStats());
   const [dailyMissions, setDailyMissions] = useState<DailyMissionState>(() =>
     loadOrCreateDailyMissions()

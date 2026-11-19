@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, BookOpen, CalendarCheck, Camera, Gamepad2, Play, Volume2, VolumeX } from 'lucide-react';
 import { AgeTier, LearningTrack, ProgressStats } from '../game/types';
 import { soundEngine } from '../game/audio';
-import { CRITTER_ROSTER } from '../game/curriculum';
+import { CRITTER_ROSTER, DIFFICULTY_PROFILES } from '../game/curriculum';
 import { GamepadDirection, useGamepadNavigation } from '../game/useGamepad';
 import { unlockSpeechSynthesis } from '../game/voice';
 import { StarseedLogo } from './GameArtwork';
@@ -413,6 +413,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               );
             })}
           </div>
+          <p className="mt-1.5 text-xs sm:text-sm text-emerald-100/80 font-medium">
+            {DIFFICULTY_PROFILES[ageTier].summary}
+          </p>
         </div>
 
         {/* Learning Track Selector (Row 1) */}

@@ -1,12 +1,43 @@
 import {
   AgeTier,
   CritterInfo,
+  DifficultyProfile,
   GatePuzzle,
   LearningTrack,
   PatternToken,
   PuzzleChoice,
   ShapeKind,
 } from './types';
+
+export const DIFFICULTY_PROFILES: Record<AgeTier, DifficultyProfile> = {
+  sprout: {
+    tier: 'sprout',
+    label: 'Sprout',
+    ageLabel: 'Ages 4–6',
+    badge: 'Sprout · Ages 4–6',
+    vocabularyLevel: 'Early Sight Words & Visual Counting',
+    summary: 'Short everyday words, visual star counting, and slower Read Aloud.',
+    speechRate: 0.86,
+  },
+  explorer: {
+    tier: 'explorer',
+    label: 'Explorer',
+    ageLabel: 'Ages 7–9',
+    badge: 'Explorer · Ages 7–9',
+    vocabularyLevel: 'Grade 2–4 Vocabulary & Multi-Digit Math',
+    summary: 'Compound words, times tables, skip-counting, and habitat science.',
+    speechRate: 0.94,
+  },
+  master: {
+    tier: 'master',
+    label: 'Master',
+    ageLabel: 'Ages 10+',
+    badge: 'Master · Ages 10+',
+    vocabularyLevel: 'Academic Roots, Multi-Step Logic & Earth Science',
+    summary: 'Greek/Latin roots, order of operations, algebra, fractions & ecosystems.',
+    speechRate: 1.0,
+  },
+};
 
 export const CRITTER_ROSTER: CritterInfo[] = [
   {
@@ -145,24 +176,55 @@ function makeChoices(correct: PuzzleChoice, distractors: PuzzleChoice[], seed: n
   };
 }
 
+function buildNumericDistractors(answer: number, candidates: number[]): PuzzleChoice[] {
+  const seen = new Set<number>([answer]);
+  const picked: number[] = [];
+  for (const cand of candidates) {
+    if (Number.isFinite(cand) && cand > 0 && !seen.has(cand)) {
+      seen.add(cand);
+      picked.push(cand);
+      if (picked.length === 2) break;
+    }
+  }
+  let offset = 1;
+  while (picked.length < 2) {
+    const up = answer + offset;
+    const down = answer - offset;
+    if (!seen.has(up)) {
+      seen.add(up);
+      picked.push(up);
+    } else if (down > 0 && !seen.has(down)) {
+      seen.add(down);
+      picked.push(down);
+    }
+    offset++;
+  }
+  return picked.map((n) => ({ label: String(n) }));
+}
+
 function buildMathPuzzle(
   id: string,
   tileX: number,
   tileY: number,
   isBonusChest: boolean,
   ageTier: AgeTier,
-  seed: number
+  seed: number,
+  levelNumber: number
 ): GatePuzzle {
-  const variant = Math.abs(seed) % 4;
+  const s = Math.abs(seed);
+  const levelBoost = Math.max(0, Math.min(6, levelNumber - 1));
+  const variant = s % 6;
 
   if (ageTier === 'sprout') {
+    const bump = Math.min(2, Math.floor(levelBoost / 2));
+
     if (variant === 0) {
-      const a = 2 + (seed % 4);
-      const b = 1 + ((seed >> 2) % 4);
+      const a = 1 + (s % 4) + bump;
+      const b = 1 + ((s >> 2) % 3);
       const ans = a + b;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + 1) }, { label: String(Math.max(1, ans - 1)) }],
+        buildNumericDistractors(ans, [ans + 2, ans - 2, ans + 1]),
         seed
       );
       return {
@@ -171,8 +233,8 @@ function buildMathPuzzle(
         targetTileY: tileY,
         isBonusChest,
         category: 'math',
-        title: isBonusChest ? 'Golden Berry Sum' : 'Star Gate Count',
-        prompt: `How many starberries are there in total? (${a} + ${b})`,
+        title: isBonusChest ? 'Star Berry Count' : 'Count the Stars',
+        prompt: `Count all the stars! How many is ${a} + ${b}?`,
         visualAid: {
           kind: 'dots',
           leftDots: a,
@@ -181,17 +243,18 @@ function buildMathPuzzle(
         },
         choices,
         correctIndex,
-        hint: `Count every golden star on the left (${a}) and keep counting the ones on the right (${b})!`,
-        funFact: 'Adding two groups together is one of the very first math superpowers!',
+        hint: `Count ${a} gold stars, then count ${b} green stars!`,
+        funFact: 'Counting two small groups together is how adding works!',
       };
     }
+
     if (variant === 1) {
-      const total = 5 + (seed % 4);
-      const take = 1 + ((seed >> 1) % 3);
+      const total = 4 + (s % 4) + bump;
+      const take = 1 + ((s >> 1) % 2);
       const ans = total - take;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + 2) }, { label: String(Math.max(1, ans - 1)) }],
+        buildNumericDistractors(ans, [ans + 2, total + 1, ans - 1]),
         seed
       );
       return {
@@ -201,23 +264,24 @@ function buildMathPuzzle(
         isBonusChest,
         category: 'math',
         title: 'Take-Away Gate',
-        prompt: `Pip had ${total} acorns and gave ${take} to a friend. How many are left?`,
+        prompt: `Pip had ${total} nuts. Pip gave ${take} away. How many are left?`,
         visualAid: {
           kind: 'equation',
           equationText: `${total} - ${take} = ?`,
         },
         choices,
         correctIndex,
-        hint: `Start at ${total} and count backward ${take} steps!`,
-        funFact: 'Subtraction helps us share fairly and see what remains.',
+        hint: `Start at ${total} and count back ${take}!`,
+        funFact: 'Taking away helps us see what is left in the basket!',
       };
     }
+
     if (variant === 2) {
-      const start = 2 + (seed % 4);
+      const start = 1 + (s % 5) + bump;
       const ans = start + 3;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + 1) }, { label: String(ans - 2) }],
+        buildNumericDistractors(ans, [ans + 2, start, ans + 1]),
         seed
       );
       return {
@@ -227,23 +291,76 @@ function buildMathPuzzle(
         isBonusChest,
         category: 'math',
         title: 'Number Hop',
-        prompt: `What comes next when you count by 1s: ${start}, ${start + 1}, ${start + 2}, ...?`,
+        prompt: `What number comes next: ${start}, ${start + 1}, ${start + 2}, ...?`,
         visualAid: {
           kind: 'equation',
           equationText: `${start}, ${start + 1}, ${start + 2}, ?`,
         },
         choices,
         correctIndex,
-        hint: `Add just 1 more to ${start + 2}!`,
-        funFact: 'Counting in order builds a number line in your mind.',
+        hint: `Add just 1 more after ${start + 2}!`,
+        funFact: 'Numbers go up one step at a time, like hopping stones!',
       };
     }
-    const big = 7 + (seed % 6);
-    const small = 2 + (seed % 4);
-    const mid = small + 2;
+
+    if (variant === 3) {
+      const big = 7 + (s % 4) + bump;
+      const small = 1 + (s % 3);
+      const mid = small + 2;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(big) },
+        buildNumericDistractors(big, [small, mid]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Biggest Number',
+        prompt: 'Pick the biggest number to open the gate!',
+        choices,
+        correctIndex,
+        hint: 'Pick the number that is the most!',
+        funFact: 'Owls love spotting the biggest moon and stars in the sky!',
+      };
+    }
+
+    if (variant === 4) {
+      const n = 1 + (s % 4) + Math.min(1, bump);
+      const ans = n * 2;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [ans + 2, n + 1, ans - 1]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Twin Stars',
+        prompt: `Look at both twin groups! How many stars are there in all?`,
+        visualAid: {
+          kind: 'dots',
+          leftDots: n,
+          rightDots: n,
+          operator: '+',
+        },
+        choices,
+        correctIndex,
+        hint: `Count ${n} on the left and ${n} more on the right!`,
+        funFact: 'Adding the same number twice is called a double!',
+      };
+    }
+
+    const each = 2 + (s % 3);
+    const total = each * 2;
     const { choices, correctIndex } = makeChoices(
-      { label: String(big) },
-      [{ label: String(small) }, { label: String(mid) }],
+      { label: String(each) },
+      buildNumericDistractors(each, [total, each + 2, each + 1]),
       seed
     );
     return {
@@ -252,23 +369,29 @@ function buildMathPuzzle(
       targetTileY: tileY,
       isBonusChest,
       category: 'math',
-      title: 'Biggest Number',
-      prompt: 'Tap the biggest number to open the wooden lock!',
+      title: 'Share Fairly',
+      prompt: `Share ${total} berries between 2 pals. How many does each pal get?`,
+      visualAid: {
+        kind: 'equation',
+        equationText: `${each} + ${each} = ${total}`,
+      },
       choices,
       correctIndex,
-      hint: 'Which number comes farthest along when you count up from 1?',
-      funFact: 'Comparing sizes is how owls spot the biggest moon in the sky!',
+      hint: `What twin number adds up to ${total}?`,
+      funFact: 'Sharing equally means both friends smile with the same amount!',
     };
   }
 
   if (ageTier === 'explorer') {
+    const scale = Math.min(3, Math.floor(levelBoost / 2));
+
     if (variant === 0) {
-      const a = 3 + (seed % 5);
-      const b = 2 + ((seed >> 2) % 4);
+      const a = 3 + (s % 5) + scale;
+      const b = 2 + ((s >> 2) % 4);
       const ans = a * b;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + a) }, { label: String(a + b) }],
+        buildNumericDistractors(ans, [ans + a, a + b, ans - b]),
         seed
       );
       return {
@@ -289,13 +412,14 @@ function buildMathPuzzle(
         funFact: 'Multiplication is a speedy shortcut for adding equal groups!',
       };
     }
+
     if (variant === 1) {
-      const step = [2, 3, 5, 10][seed % 4];
-      const start = step * (1 + (seed % 3));
+      const step = [2, 3, 4, 5, 10][s % 5];
+      const start = step * (1 + (s % 3) + scale);
       const ans = start + step * 3;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + step) }, { label: String(ans - 1) }],
+        buildNumericDistractors(ans, [ans + step, ans - 1, ans - step]),
         seed
       );
       return {
@@ -316,13 +440,14 @@ function buildMathPuzzle(
         funFact: 'Skip-counting helps musicians keep rhythm and coders build loops!',
       };
     }
+
     if (variant === 2) {
-      const a = 12 + (seed % 15);
-      const b = 6 + ((seed >> 2) % 9);
+      const a = 14 + (s % 18) + levelBoost * 2;
+      const b = 7 + ((s >> 2) % 11);
       const ans = a + b;
       const { choices, correctIndex } = makeChoices(
         { label: String(ans) },
-        [{ label: String(ans + 10) }, { label: String(ans - 2) }],
+        buildNumericDistractors(ans, [ans + 10, ans - 2, ans + 1]),
         seed
       );
       return {
@@ -332,23 +457,83 @@ function buildMathPuzzle(
         isBonusChest,
         category: 'math',
         title: 'Meadow Addition',
-        prompt: `Solve the rune puzzle to unlock the path:`,
+        prompt: 'Solve the rune puzzle to unlock the path:',
         visualAid: {
           kind: 'equation',
           equationText: `${a} + ${b} = ?`,
         },
         choices,
         correctIndex,
-        hint: `Add the ones digits first, then add the tens!`,
-        funFact: 'Breaking big numbers into tens and ones makes mental math breezy.',
+        hint: 'Add the ones digits first, then combine the tens!',
+        funFact: 'Breaking numbers into tens and ones makes mental math breezy.',
       };
     }
-    const whole = 20 + (seed % 12);
-    const sub = 5 + ((seed >> 1) % 8);
-    const ans = whole - sub;
+
+    if (variant === 3) {
+      const partA = 8 + (s % 9) + scale;
+      const missing = 5 + ((s >> 1) % 9);
+      const whole = partA + missing;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(missing) },
+        buildNumericDistractors(missing, [missing + 2, whole + partA, missing - 1]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Missing Acorn',
+        prompt: 'What missing number keeps the stone scale balanced?',
+        visualAid: {
+          kind: 'equation',
+          equationText: `${partA} + ? = ${whole}`,
+        },
+        choices,
+        correctIndex,
+        hint: `Count up from ${partA} until you reach ${whole}!`,
+        funFact: 'Balancing equations works just like balancing a seesaw!',
+      };
+    }
+
+    if (variant === 4) {
+      const friends = 3 + (s % 3);
+      const each = 3 + ((s >> 1) % 5) + scale;
+      const total = friends * each;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(each) },
+        buildNumericDistractors(each, [each + 2, total - friends, each - 1]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Forest Share',
+        prompt: `${total} golden acorns are split evenly among ${friends} critters. How many each?`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `${total} ÷ ${friends} = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `Think: ${friends} times WHAT number equals ${total}?`,
+        funFact: 'Division and multiplication are opposite partners!',
+      };
+    }
+
+    const firstMin = 15 + (s % 3) * 5;
+    const secondMin = 20 + ((s >> 2) % 4) * 5;
+    const ans = firstMin + secondMin;
     const { choices, correctIndex } = makeChoices(
-      { label: String(ans) },
-      [{ label: String(ans + 3) }, { label: String(whole + sub) }],
+      { label: `${ans} min` },
+      [
+        { label: `${ans + 10} min` },
+        { label: `${Math.max(10, ans - 5)} min` },
+      ],
       seed
     );
     return {
@@ -357,27 +542,32 @@ function buildMathPuzzle(
       targetTileY: tileY,
       isBonusChest,
       category: 'math',
-      title: 'Missing Acorn',
-      prompt: `What number completes the balance?`,
+      title: 'Trail Clock',
+      prompt: `Clover explored the brook for ${firstMin} minutes and the meadow for ${secondMin} minutes. Total time?`,
       visualAid: {
         kind: 'equation',
-        equationText: `${whole} - ${sub} = ?`,
+        equationText: `${firstMin} + ${secondMin} min = ?`,
       },
       choices,
       correctIndex,
-      hint: `Count up from ${sub} until you reach ${whole}!`,
-      funFact: 'Balancing equations works just like balancing a seesaw!',
+      hint: `Add ${firstMin} minutes and ${secondMin} minutes together!`,
+      funFact: 'There are 60 minutes in one full hour!',
     };
   }
 
-  // Master (Ages 10+)
+  // Master (Ages 10+) — multi-step logic, algebra, fractions/percentages, geometry, sequences & tight distractors
+  const masterBoost = Math.min(4, Math.floor(levelBoost / 2));
+
   if (variant === 0) {
-    const a = 6 + (seed % 7);
-    const b = 4 + ((seed >> 2) % 6);
-    const ans = a * b;
+    // Order of operations: a × b + c (classic misconception distractor: a × (b + c))
+    const a = 4 + (s % 5) + masterBoost;
+    const b = 3 + ((s >> 2) % 5);
+    const c = 5 + ((s >> 1) % 7);
+    const ans = a * b + c;
+    const misconception = a * (b + c);
     const { choices, correctIndex } = makeChoices(
       { label: String(ans) },
-      [{ label: String(ans + a) }, { label: String(ans - b) }],
+      buildNumericDistractors(ans, [misconception, ans + b, ans - c]),
       seed
     );
     return {
@@ -386,25 +576,28 @@ function buildMathPuzzle(
       targetTileY: tileY,
       isBonusChest,
       category: 'math',
-      title: 'Starlight Product',
-      prompt: 'Unlock the Star Gate by finding the exact product:',
+      title: 'Order of Operations',
+      prompt: 'Remember which operation goes first! Evaluate the expression:',
       visualAid: {
         kind: 'equation',
-        equationText: `${a} × ${b} = ?`,
+        equationText: `${a} × ${b} + ${c} = ?`,
       },
       choices,
       correctIndex,
-      hint: `Try breaking ${b} apart or doubling half of ${a} × ${b}!`,
-      funFact: 'Ancient astronomers used multiplication tables to map planet orbits!',
+      hint: `Multiply ${a} × ${b} first, then add ${c}!`,
+      funFact: 'Mathematicians worldwide use Order of Operations so every equation has one true answer!',
     };
   }
+
   if (variant === 1) {
-    const divisor = 3 + (seed % 6);
-    const quotient = 4 + ((seed >> 1) % 7);
-    const dividend = divisor * quotient;
+    // Two-step algebra: factor × ? + addend = target
+    const factor = 3 + (s % 5);
+    const unknown = 4 + ((s >> 1) % 6) + Math.min(2, masterBoost);
+    const addend = 4 + ((s >> 2) % 6);
+    const target = factor * unknown + addend;
     const { choices, correctIndex } = makeChoices(
-      { label: String(quotient) },
-      [{ label: String(quotient + 2) }, { label: String(Math.max(2, quotient - 1)) }],
+      { label: String(unknown) },
+      buildNumericDistractors(unknown, [unknown + 2, unknown - 1, unknown + factor]),
       seed
     );
     return {
@@ -413,25 +606,28 @@ function buildMathPuzzle(
       targetTileY: tileY,
       isBonusChest,
       category: 'math',
-      title: 'Fair Share Gate',
-      prompt: `${dividend} starberries are shared equally among ${divisor} critters. How many each?`,
+      title: 'Algebra Vault',
+      prompt: 'Solve for the hidden star value (?) in this two-step equation:',
       visualAid: {
         kind: 'equation',
-        equationText: `${dividend} ÷ ${divisor} = ?`,
+        equationText: `${factor} × ? + ${addend} = ${target}`,
       },
       choices,
       correctIndex,
-      hint: `Ask yourself: ${divisor} times WHAT equals ${dividend}?`,
-      funFact: 'Division and multiplication are opposite twin operations!',
+      hint: `First subtract ${addend} from ${target}, then divide by ${factor}!`,
+      funFact: 'Working backward step by step is the core strategy of algebra!',
     };
   }
+
   if (variant === 2) {
-    const whole = [12, 16, 20, 24, 30, 36][seed % 6];
-    const frac = seed % 2 === 0 ? '1/2' : '1/4';
-    const ans = frac === '1/2' ? whole / 2 : whole / 4;
+    // Fractions & percentages
+    const whole = [24, 32, 40, 48, 60, 80][s % 6];
+    const mode = (s >> 1) % 3;
+    const label = mode === 0 ? '3/4' : mode === 1 ? '25%' : '75%';
+    const ans = mode === 1 ? whole / 4 : (whole * 3) / 4;
     const { choices, correctIndex } = makeChoices(
       { label: String(ans) },
-      [{ label: String(ans + 2) }, { label: String(whole - ans) }],
+      buildNumericDistractors(ans, [whole / 2, whole - ans, ans + 4]),
       seed
     );
     return {
@@ -440,27 +636,125 @@ function buildMathPuzzle(
       targetTileY: tileY,
       isBonusChest,
       category: 'math',
-      title: 'Fraction Key',
-      prompt: `What is ${frac} of ${whole}?`,
+      title: 'Fraction & Percent Key',
+      prompt: `Calculate ${label} of ${whole} to unlock the ancient rune:`,
       visualAid: {
         kind: 'equation',
-        equationText: `${frac} of ${whole} = ?`,
+        equationText: `${label} of ${whole} = ?`,
       },
       choices,
       correctIndex,
-      hint:
-        frac === '1/2'
-          ? `Split ${whole} into 2 equal halves!`
-          : `Split ${whole} into 4 equal quarters (half of a half)!`,
-      funFact: 'Fractions are used in music notes, recipes, and architecture!',
+      hint: `Find one quarter (${whole} ÷ 4 = ${whole / 4}) first!`,
+      funFact: 'Percentages literally mean "out of 100"—75% equals 75/100, or 3/4!',
     };
   }
-  const base = 2 + (seed % 3);
-  const seq = [base, base * 2, base * 4, base * 8];
-  const ans = base * 16;
+
+  if (variant === 3) {
+    // Geometry perimeter vs area
+    const w = 6 + (s % 5) + masterBoost;
+    const h = 4 + ((s >> 2) % 4);
+    const askPerimeter = s % 2 === 0;
+    const ans = askPerimeter ? 2 * (w + h) : w * h;
+    const otherMetric = askPerimeter ? w * h : 2 * (w + h);
+    const { choices, correctIndex } = makeChoices(
+      { label: askPerimeter ? `${ans} m` : `${ans} sq m` },
+      [
+        { label: askPerimeter ? `${w + h} m` : `${otherMetric} sq m` },
+        { label: askPerimeter ? `${otherMetric} m` : `${ans + w} sq m` },
+      ],
+      seed
+    );
+    return {
+      id,
+      targetTileX: tileX,
+      targetTileY: tileY,
+      isBonusChest,
+      category: 'math',
+      title: askPerimeter ? 'Garden Perimeter' : 'Meadow Area',
+      prompt: askPerimeter
+        ? `A rectangular berry patch is ${w} m long and ${h} m wide. What fence length (perimeter) surrounds it?`
+        : `A rectangular moss garden measures ${w} m by ${h} m. What is its total area?`,
+      visualAid: {
+        kind: 'equation',
+        equationText: askPerimeter ? `P = 2×(${w} + ${h})` : `A = ${w} × ${h}`,
+      },
+      choices,
+      correctIndex,
+      hint: askPerimeter
+        ? `Add all 4 sides: ${w} + ${h} + ${w} + ${h}!`
+        : `Multiply length (${w}) by width (${h})!`,
+      funFact: 'Architects measure both area (inside space) and perimeter (outer border) for every park!',
+    };
+  }
+
+  if (variant === 4) {
+    // Growing-difference sequence (+2, +3, +4, +5) or doubling
+    const start = 2 + (s % 4) + masterBoost;
+    if (s % 2 === 0) {
+      const seq = [start, start + 2, start + 5, start + 9, start + 14];
+      const ans = start + 20;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [ans - 1, ans + 2, seq[4] + 4]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Growing Pattern Sequence',
+        prompt: 'Analyze the increasing step pattern to predict the next term:',
+        visualAid: {
+          kind: 'equation',
+          equationText: `${seq.join(', ')}, ?`,
+        },
+        choices,
+        correctIndex,
+        hint: 'Look at the gaps between numbers: +2, +3, +4, +5... what gap comes next?',
+        funFact: 'Sequences with steadily growing steps produce triangular numbers!',
+      };
+    }
+
+    const base = 2 + (s % 3);
+    const seq = [base, base * 2, base * 4, base * 8];
+    const ans = base * 16;
+    const { choices, correctIndex } = makeChoices(
+      { label: String(ans) },
+      buildNumericDistractors(ans, [seq[3] + base * 4, ans + base * 2, ans - base]),
+      seed
+    );
+    return {
+      id,
+      targetTileX: tileX,
+      targetTileY: tileY,
+      isBonusChest,
+      category: 'math',
+      title: 'Exponential Sequence',
+      prompt: 'Identify the multiplier rule to find the next number:',
+      visualAid: {
+        kind: 'equation',
+        equationText: `${seq.join(', ')}, ?`,
+      },
+      choices,
+      correctIndex,
+      hint: `Each term doubles! Multiply ${seq[3]} by 2.`,
+      funFact: 'Exponential doubling powers computer memory and branching river networks!',
+    };
+  }
+
+  // Variant 5: Multi-digit rate / ratio word problem
+  const rate = 4 + (s % 5) + Math.min(2, masterBoost);
+  const hours = 3 + ((s >> 1) % 4);
+  const bonus = 3 + ((s >> 2) % 5);
+  const ans = rate * hours + bonus;
   const { choices, correctIndex } = makeChoices(
-    { label: String(ans) },
-    [{ label: String(seq[3] + base * 4) }, { label: String(ans + base * 2) }],
+    { label: `${ans} km` },
+    [
+      { label: `${rate * hours} km` },
+      { label: `${ans + rate} km` },
+    ],
     seed
   );
   return {
@@ -469,38 +763,43 @@ function buildMathPuzzle(
     targetTileY: tileY,
     isBonusChest,
     category: 'math',
-    title: 'Doubling Sequence',
-    prompt: `Spot the rule to find the next number in the sequence:`,
+    title: 'Trail Distance Ratio',
+    prompt: `A ranger hikes ${rate} km per hour for ${hours} hours, then walks ${bonus} km more to camp. Total distance?`,
     visualAid: {
       kind: 'equation',
-      equationText: `${seq.join(', ')}, ?`,
+      equationText: `(${rate} × ${hours}) + ${bonus} = ?`,
     },
     choices,
     correctIndex,
-    hint: `Each number is multiplied by 2! What is ${seq[3]} × 2?`,
-    funFact: 'Doubling sequences grow exponentially—just like computer memory powers of 2!',
+    hint: `Multiply ${rate} × ${hours} first, then add ${bonus} km!`,
+    funFact: 'Distance equals speed multiplied by time!',
   };
 }
 
-interface WordEntry {
+interface WordTileEntry {
   word: string[];
   blankIdx: number;
   answer: string;
   wrong: [string, string];
   clue: string;
   hint: string;
+  fact: string;
 }
 
-const SPROUT_WORDS: WordEntry[] = [
-  { word: ['S', 'U', 'N'], blankIdx: 0, answer: 'S', wrong: ['M', 'T'], clue: 'The bright yellow star that warms our sky!', hint: 'Starts with the /sss/ sound!' },
-  { word: ['C', 'A', 'T'], blankIdx: 0, answer: 'C', wrong: ['B', 'P'], clue: 'A cozy pet that says meow and purrs.', hint: 'Rhymes with HAT and BAT!' },
-  { word: ['F', 'O', 'X'], blankIdx: 1, answer: 'O', wrong: ['A', 'I'], clue: 'Clover is an orange forest ___!', hint: 'Makes the short /ah/ sound in the middle.' },
-  { word: ['B', 'E', 'E'], blankIdx: 0, answer: 'B', wrong: ['D', 'G'], clue: 'A fuzzy yellow insect that makes honey!', hint: 'Starts with /buh/!' },
-  { word: ['O', 'W', 'L'], blankIdx: 0, answer: 'O', wrong: ['E', 'U'], clue: 'A wise bird that hoots at night!', hint: 'Starts with the letter O!' },
-  { word: ['S', 'T', 'A', 'R'], blankIdx: 2, answer: 'A', wrong: ['O', 'U'], clue: 'Twinkles high in the night sky.', hint: 'ST_R has the letter A inside.' },
+const SPROUT_LETTER_WORDS: WordTileEntry[] = [
+  { word: ['S', 'U', 'N'], blankIdx: 0, answer: 'S', wrong: ['M', 'T'], clue: 'The yellow star up in our daytime sky!', hint: 'Starts with the /sss/ sound!', fact: 'The Sun keeps Earth cozy and warm!' },
+  { word: ['C', 'A', 'T'], blankIdx: 0, answer: 'C', wrong: ['B', 'P'], clue: 'A furry pet that says meow!', hint: 'Rhymes with HAT!', fact: 'Cats use their whiskers to feel tight spaces!' },
+  { word: ['F', 'O', 'X'], blankIdx: 1, answer: 'O', wrong: ['A', 'I'], clue: 'Clover is an orange ___!', hint: 'Has the letter O in the middle!', fact: 'Foxes have super sharp ears!' },
+  { word: ['B', 'E', 'E'], blankIdx: 0, answer: 'B', wrong: ['D', 'G'], clue: 'A buzzing bug that makes sweet honey!', hint: 'Starts with the /buh/ sound!', fact: 'Bees dance to show friends where flowers grow!' },
+  { word: ['O', 'W', 'L'], blankIdx: 0, answer: 'O', wrong: ['E', 'U'], clue: 'A night bird that says hoot-hoot!', hint: 'Starts with the letter O!', fact: 'Owls can turn their heads almost all the way around!' },
+  { word: ['D', 'O', 'G'], blankIdx: 0, answer: 'D', wrong: ['L', 'P'], clue: 'A playful puppy that says woof!', hint: 'Starts with /duh/!', fact: 'Dogs wag their tails when they feel happy!' },
+  { word: ['B', 'U', 'G'], blankIdx: 2, answer: 'G', wrong: ['T', 'N'], clue: 'A tiny crawling critter on a leaf!', hint: 'Ends with the /guh/ sound!', fact: 'Ladybugs help gardens by eating tiny leaf pests!' },
+  { word: ['H', 'A', 'T'], blankIdx: 1, answer: 'A', wrong: ['O', 'U'], clue: 'You wear this on your head!', hint: 'H - A - T!', fact: 'Sun hats shade your eyes on bright summer trails!' },
+  { word: ['F', 'R', 'O', 'G'], blankIdx: 3, answer: 'G', wrong: ['B', 'K'], clue: 'A green hopper by the pond!', hint: 'FRO_ ends with G!', fact: 'Frogs push off with strong back legs to leap far!' },
+  { word: ['S', 'T', 'A', 'R'], blankIdx: 2, answer: 'A', wrong: ['O', 'E'], clue: 'It twinkles in the dark night sky!', hint: 'ST_R has an A inside!', fact: 'Stars look tiny because they are very far away!' },
 ];
 
-const EXPLORER_WORDS: Array<{
+interface WordQuestionEntry {
   title: string;
   prompt: string;
   letters?: string[];
@@ -508,10 +807,47 @@ const EXPLORER_WORDS: Array<{
   wrong: [string, string];
   hint: string;
   fact: string;
-}> = [
+}
+
+const SPROUT_SIMPLE_VOCAB: WordQuestionEntry[] = [
+  {
+    title: 'Rhyme Time',
+    prompt: 'Which word rhymes with CAT?',
+    answer: 'HAT',
+    wrong: ['SUN', 'BUG'],
+    hint: 'They both end with "-AT"!',
+    fact: 'Rhyming words sound alike at the end!',
+  },
+  {
+    title: 'Opposite Word',
+    prompt: 'What is the opposite of HOT?',
+    answer: 'COLD',
+    wrong: ['RED', 'BIG'],
+    hint: 'Ice cream and snow feel very ___!',
+    fact: 'Hot and cold are opposites!',
+  },
+  {
+    title: 'Opposite Way',
+    prompt: 'What is the opposite of UP?',
+    answer: 'DOWN',
+    wrong: ['FAST', 'TALL'],
+    hint: 'When a leaf falls from a tree, it goes ___!',
+    fact: 'Knowing opposites helps us describe the world!',
+  },
+  {
+    title: 'Rhyme Bridge',
+    prompt: 'Which word rhymes with BUG?',
+    answer: 'HUG',
+    wrong: ['FOX', 'TOP'],
+    hint: 'Listen for the "-UG" sound!',
+    fact: 'Songs and poems love "-UG" rhymes like bug and hug!',
+  },
+];
+
+const EXPLORER_WORDS: WordQuestionEntry[] = [
   {
     title: 'Planet Spelling',
-    prompt: 'Fill the missing letter to spell the world orbiting a star:',
+    prompt: 'Pick the missing letter to spell a world orbiting a star:',
     letters: ['P', 'L', 'A', '_', 'E', 'T'],
     answer: 'N',
     wrong: ['R', 'M'],
@@ -551,49 +887,113 @@ const EXPLORER_WORDS: Array<{
     hint: 'It rhymes with TURN, spelled F - E - R - N!',
     fact: 'Ferns have lived on Earth for over 300 million years—since before dinosaurs!',
   },
-];
-
-const MASTER_WORDS: Array<{
-  title: string;
-  prompt: string;
-  letters?: string[];
-  answer: string;
-  wrong: [string, string];
-  hint: string;
-  fact: string;
-}> = [
   {
-    title: 'Vocabulary Vault',
-    prompt: 'Animals like owls and fireflies are NOCTURNAL. What does nocturnal mean?',
-    answer: 'Active at night',
-    wrong: ['Lives underwater', 'Sleeps all winter'],
-    hint: '"Noct-" comes from the Latin word for night!',
-    fact: 'Animals active during the day are called diurnal!',
+    title: 'Synonym Match',
+    prompt: 'Which word is a synonym (similar meaning) for BRAVE?',
+    answer: 'COURAGEOUS',
+    wrong: ['SLEEPY', 'TINY'],
+    hint: 'Think of a hero stepping into an unknown forest!',
+    fact: 'Synonyms give writers colorful ways to express similar ideas!',
+  },
+  {
+    title: 'Tricky Plural',
+    prompt: 'One LEAF fell on the trail. What is the plural for many?',
+    answer: 'LEAVES',
+    wrong: ['LEAFS', 'LEAFES'],
+    hint: 'Words ending in "-f" often change to "-ves"!',
+    fact: 'Wolf → wolves and shelf → shelves follow that same spelling pattern!',
+  },
+  {
+    title: 'Compound Trail',
+    prompt: 'Combine RAIN + BOW into one colorful sky word:',
+    answer: 'RAINBOW',
+    wrong: ['BOWCLOUD', 'RAINSNOW'],
+    hint: 'Sunlight shining through raindrops creates an arc in the sky!',
+    fact: 'A rainbow actually has seven blended color bands: red through violet!',
   },
   {
     title: 'Prefix Power',
-    prompt: 'Which prefix means "again" when added to WRITE or BUILD?',
-    answer: 'RE-',
-    wrong: ['UN-', 'DIS-'],
-    hint: 'Think of REBUILD or REPLAY!',
-    fact: 'Prefixes attach to the front of root words to shift their meaning!',
+    prompt: 'Add a prefix to LOCK so it means "open the lock again":',
+    answer: 'UNLOCK',
+    wrong: ['PRELOCK', 'MISLOCK'],
+    hint: 'Think of "un-" as reversing an action, like untie or unwrap!',
+    fact: 'Adding "un-" flips a verb or adjective to its opposite!',
+  },
+];
+
+const MASTER_WORDS: WordQuestionEntry[] = [
+  {
+    title: 'Academic Vocabulary',
+    prompt: 'Owls and fireflies are NOCTURNAL. What does nocturnal mean?',
+    answer: 'Active at night',
+    wrong: ['Lives underwater', 'Migrates south'],
+    hint: '"Noct-" comes from the Latin root meaning night!',
+    fact: 'Animals active during daylight hours are called diurnal!',
   },
   {
-    title: 'Science Word',
-    prompt: 'Complete the word for a group of stars forming a picture:',
+    title: 'Prefix Nuance',
+    prompt: 'Which prefix means "again" or "back" when added to CONSTRUCT or PLAY?',
+    answer: 'RE-',
+    wrong: ['UN-', 'DIS-'],
+    hint: 'Think of RECONSTRUCT or REPLAY!',
+    fact: 'Prefixes attach to the front of base words to shift their meaning!',
+  },
+  {
+    title: 'Astronomy Spelling',
+    prompt: 'Complete the word for a vast system of billions of stars:',
     letters: ['G', 'A', 'L', 'A', '_', 'Y'],
     answer: 'X',
     wrong: ['S', 'Z'],
     hint: 'The Milky Way is our home GALA_Y!',
-    fact: 'There are hundreds of billions of stars in our Milky Way galaxy!',
+    fact: 'Astronomers estimate there are trillions of galaxies in the observable universe!',
   },
   {
-    title: 'Homophone Choice',
-    prompt: 'Pick the right word: "The squirrels hid ___ acorns under the oak tree."',
+    title: 'Homophone Mastery',
+    prompt: 'Choose the exact spelling: "The squirrels hid ___ acorns beneath the oak roots."',
     answer: 'THEIR',
     wrong: ['THERE', 'THEY’RE'],
-    hint: 'Which spelling shows ownership (belonging to them)?',
-    fact: 'Homophones sound identical but have different spellings and meanings!',
+    hint: 'Which spelling shows possession (belonging to them)?',
+    fact: 'Homophones sound identical in speech yet carry distinct spellings and grammar roles!',
+  },
+  {
+    title: 'Greek & Latin Roots',
+    prompt: 'Knowing that "AQUA" means water, what is an AQUATIC ecosystem?',
+    answer: 'A water habitat',
+    wrong: ['A desert canyon', 'An icy mountaintop'],
+    hint: 'Think of aquarium, aqueduct, and aquamarine!',
+    fact: 'Over 60% of English academic and science terms come from Latin or Greek roots!',
+  },
+  {
+    title: 'Context Clues',
+    prompt: 'Lantern fireflies emit a LUMINOUS glow across the twilight marsh. What does luminous mean?',
+    answer: 'Glowing brightly',
+    wrong: ['Completely silent', 'Rough and spiky'],
+    hint: 'Think of illuminate or lumen (light)!',
+    fact: 'Bioluminescent creatures produce light through gentle chemical reactions!',
+  },
+  {
+    title: 'Greek Root BIO-',
+    prompt: 'In biology and biome, what does the Greek root "BIO-" signify?',
+    answer: 'Life',
+    wrong: ['Stone', 'Speed'],
+    hint: 'Think of biography (story of a life) or biosphere!',
+    fact: 'Earth’s biosphere includes every zone where living organisms thrive!',
+  },
+  {
+    title: 'Figurative Idiom',
+    prompt: 'If a rare comet appears "once in a blue moon", how often does it happen?',
+    answer: 'Very rarely',
+    wrong: ['Every single night', 'Only underwater'],
+    hint: 'A second full moon inside one calendar month does not happen often!',
+    fact: 'Idioms carry figurative meanings beyond the literal definitions of each word!',
+  },
+  {
+    title: 'Suffix Logic',
+    prompt: 'What does adding "-LESS" to FEAR or CLOUD mean?',
+    answer: 'Without',
+    wrong: ['Full of', 'Before'],
+    hint: 'Cloudless sky = a sky ___ clouds!',
+    fact: 'Suffixes like "-less" and "-ful" often turn nouns into descriptive adjectives!',
   },
 ];
 
@@ -603,10 +1003,36 @@ function buildWordPuzzle(
   tileY: number,
   isBonusChest: boolean,
   ageTier: AgeTier,
-  seed: number
+  seed: number,
+  levelNumber: number
 ): GatePuzzle {
+  const idxSeed = Math.abs(seed) + Math.max(0, levelNumber - 1);
+
   if (ageTier === 'sprout') {
-    const item = SPROUT_WORDS[Math.abs(seed) % SPROUT_WORDS.length];
+    // 2 out of 3 Sprout word gates use letter tiles; 1 out of 3 uses simple rhyme/opposite vocab
+    if (idxSeed % 3 === 2) {
+      const vocab = SPROUT_SIMPLE_VOCAB[idxSeed % SPROUT_SIMPLE_VOCAB.length];
+      const { choices, correctIndex } = makeChoices(
+        { label: vocab.answer },
+        [{ label: vocab.wrong[0] }, { label: vocab.wrong[1] }],
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'words',
+        title: vocab.title,
+        prompt: vocab.prompt,
+        choices,
+        correctIndex,
+        hint: vocab.hint,
+        funFact: vocab.fact,
+      };
+    }
+
+    const item = SPROUT_LETTER_WORDS[idxSeed % SPROUT_LETTER_WORDS.length];
     const letters = item.word.map((ch, idx) => (idx === item.blankIdx ? '_' : ch));
     const { choices, correctIndex } = makeChoices(
       { label: item.answer },
@@ -628,12 +1054,12 @@ function buildWordPuzzle(
       choices,
       correctIndex,
       hint: item.hint,
-      funFact: 'Every word is a puzzle built from sounds and letters!',
+      funFact: item.fact,
     };
   }
 
   const pool = ageTier === 'explorer' ? EXPLORER_WORDS : MASTER_WORDS;
-  const item = pool[Math.abs(seed) % pool.length];
+  const item = pool[idxSeed % pool.length];
   const { choices, correctIndex } = makeChoices(
     { label: item.answer },
     [{ label: item.wrong[0] }, { label: item.wrong[1] }],
@@ -683,27 +1109,51 @@ const SCIENCE_BANK: Record<
   sprout: [
     {
       title: 'Plant Helper',
-      prompt: 'What do seeds need from the sky to start sprouting?',
-      answer: 'Water & Sunlight',
-      wrong: ['Snowflakes & Rocks', 'Loud Music'],
-      hint: 'Think of rain showers and warm sunny mornings!',
-      fact: 'Seeds hold a tiny baby plant curled up inside waiting for water!',
+      prompt: 'What do little seeds need to grow into tall plants?',
+      answer: 'Water & Sun',
+      wrong: ['Rocks & Snow', 'Loud Bells'],
+      hint: 'Think of rain drops and warm sun!',
+      fact: 'Every seed holds a tiny baby plant waiting for water!',
     },
     {
-      title: 'Pond Habitat',
-      prompt: 'Which animal loves hopping on lily pads in a pond?',
+      title: 'Pond Pal',
+      prompt: 'Which animal hops on green lily pads in a pond?',
       answer: 'Frog',
       wrong: ['Camel', 'Polar Bear'],
-      hint: 'It says ribbit and has strong webbed feet!',
-      fact: 'Frogs can leap up to 20 times their own body length!',
+      hint: 'It says ribbit and has webbed feet!',
+      fact: 'Frogs can leap twenty times farther than their own body!',
     },
     {
       title: 'Night Sky',
-      prompt: 'Which bright round object orbits around Earth and glows at night?',
+      prompt: 'What bright round circle glows high in the night sky?',
       answer: 'The Moon',
-      wrong: ['A Rainbow', 'A Volcano'],
-      hint: 'Astronauts walked on its dusty craters!',
-      fact: 'The Moon looks bright because it reflects sunlight like a giant mirror!',
+      wrong: ['A Pine Cone', 'A Mud Puddle'],
+      hint: 'Astronauts visited its dusty craters!',
+      fact: 'The Moon shines at night because it reflects sunlight!',
+    },
+    {
+      title: 'Cozy Home',
+      prompt: 'Where does a bird build a safe nest for its eggs?',
+      answer: 'In tree branches',
+      wrong: ['Deep underwater', 'Inside lava'],
+      hint: 'Look high up in leafy trees!',
+      fact: 'Birds weave twigs, moss, and soft grass into cozy bowls!',
+    },
+    {
+      title: 'Five Senses',
+      prompt: 'Which body part do foxes use to hear tiny footsteps?',
+      answer: 'Ears',
+      wrong: ['Tail', 'Paws'],
+      hint: 'Foxes have big pointy ___ on top of their heads!',
+      fact: 'A fox can hear a mouse moving softly under snow!',
+    },
+    {
+      title: 'Rainy Sky',
+      prompt: 'Where do raindrops fall from before watering the forest?',
+      answer: 'Clouds',
+      wrong: ['Acorn shells', 'Tree roots'],
+      hint: 'Look up at fluffy gray puffs in the sky!',
+      fact: 'Clouds are made of millions of tiny water droplets!',
     },
   ],
   explorer: [
@@ -712,8 +1162,8 @@ const SCIENCE_BANK: Record<
       prompt: 'Which giant planet is famous for its sparkling icy rings?',
       answer: 'Saturn',
       wrong: ['Mars', 'Mercury'],
-      hint: 'Its name starts with S and you can see its rings through a telescope!',
-      fact: 'Saturn is so light for its size that it could float in a giant bathtub!',
+      hint: 'Its name starts with S and you can spot its rings with a telescope!',
+      fact: 'Saturn is mostly gas and is lighter than water for its size!',
     },
     {
       title: 'States of Matter',
@@ -721,41 +1171,89 @@ const SCIENCE_BANK: Record<
       answer: 'Liquid water',
       wrong: ['Solid stone', 'Dry sand'],
       hint: 'Solid ice melts into something you can splash in!',
-      fact: 'Water is special—it exists naturally on Earth as solid ice, liquid water, and invisible vapor!',
+      fact: 'Water appears naturally on Earth as solid ice, liquid water, and gas vapor!',
     },
     {
       title: 'Plant Science',
       prompt: 'Which part of a tree drinks water and nutrients from underground soil?',
       answer: 'Roots',
       wrong: ['Leaves', 'Petals'],
-      hint: 'They grow hidden beneath the grass like underground straws!',
-      fact: 'Deep tree roots also hold soil together so rain does not wash hills away!',
+      hint: 'They spread beneath the grass like underground straws!',
+      fact: 'Deep tree roots anchor trunks against wind and hold soil in place!',
+    },
+    {
+      title: 'Magnetic Pull',
+      prompt: 'Which material is attracted strongly to a compass magnet?',
+      answer: 'Iron nail',
+      wrong: ['Wooden twig', 'Rubber leaf'],
+      hint: 'Earth’s core and compass needles both rely on this metal!',
+      fact: 'Migrating birds can actually sense Earth’s magnetic field to navigate!',
+    },
+    {
+      title: 'Cloud Cycle',
+      prompt: 'When warm sunlight turns puddle water into rising invisible gas, that is called...',
+      answer: 'Evaporation',
+      wrong: ['Hibernation', 'Freezing'],
+      hint: 'The water "escapes" upward as vapor into the sky!',
+      fact: 'Evaporation, condensation, and rain keep Earth’s rivers flowing!',
+    },
+    {
+      title: 'Forest Adaptation',
+      prompt: 'Why do brown speckled fawns stay motionless in dappled fern shadows?',
+      answer: 'Camouflage',
+      wrong: ['Photosynthesis', 'Magnetism'],
+      hint: 'Their spots blend into sunlight patterns so predators walk right past!',
+      fact: 'Chameleons, owls, and fawns all use camouflage to hide in plain sight!',
     },
   ],
   master: [
     {
       title: 'Photosynthesis',
-      prompt: 'Leaves use sunlight, water, and carbon dioxide to make food and release...',
+      prompt: 'Green leaves absorb sunlight, water, and carbon dioxide to synthesize sugar and release...',
       answer: 'Oxygen',
-      wrong: ['Nitrogen ice', 'Liquid iron'],
-      hint: 'It is the fresh gas humans and critters breathe in!',
-      fact: 'One large leafy tree can produce enough oxygen in a day for up to four people!',
+      wrong: ['Liquid nitrogen', 'Argon vapor'],
+      hint: 'It is the essential gas critters and humans breathe in!',
+      fact: 'One mature leafy tree produces enough oxygen daily for up to four people!',
     },
     {
-      title: 'Earth’s Orbit',
-      prompt: 'What causes the four seasons (Spring, Summer, Fall, Winter) on Earth?',
-      answer: 'Earth’s tilted axis',
-      wrong: ['The Moon blocking sun', 'Ocean waves'],
-      hint: 'Our planet leans slightly sideways as it circles the Sun!',
-      fact: 'Earth is tilted at about 23.5 degrees as it orbits the Sun once every 365 days!',
+      title: 'Earth’s Axial Tilt',
+      prompt: 'What primary factor causes Earth’s four seasons as it orbits the Sun?',
+      answer: 'Earth’s 23.5° tilted axis',
+      wrong: ['Lunar eclipse shadows', 'Ocean tide cycles'],
+      hint: 'As Earth circles the Sun, one hemisphere leans toward sunlight more directly!',
+      fact: 'When the Northern Hemisphere leans toward the Sun in June, the Southern Hemisphere experiences winter!',
     },
     {
-      title: 'Ecosystems',
-      prompt: 'Why are bees essential for orchards and berry valleys?',
-      answer: 'They pollinate flowers',
-      wrong: ['They dig tree roots', 'They freeze raindrops'],
-      hint: 'Carrying yellow pollen from blossom to blossom helps fruit grow!',
-      fact: 'Over 75% of the world’s flowering plants depend on animal pollinators like bees and butterflies!',
+      title: 'Food Web Pollinators',
+      prompt: 'Why do orchards and meadow ecosystems depend heavily on bees and butterflies?',
+      answer: 'They transfer pollen',
+      wrong: ['They decompose granite', 'They generate ozone'],
+      hint: 'Moving pollen between blossoms allows flowers to form seeds and fruit!',
+      fact: 'Over 75% of flowering plant species rely on animal pollinators!',
+    },
+    {
+      title: 'Gravity & Orbits',
+      prompt: 'Which invisible force keeps the Moon orbiting Earth instead of flying into deep space?',
+      answer: 'Gravity',
+      wrong: ['Friction', 'Static electricity'],
+      hint: 'Every object with mass pulls other objects toward itself!',
+      fact: 'The Moon’s gravitational pull also creates twice-daily ocean tides on Earth!',
+    },
+    {
+      title: 'Light Refraction',
+      prompt: 'Why does sunlight split into rainbow colors inside mist or a glass prism?',
+      answer: 'Wavelengths bend differently',
+      wrong: ['Water freezes light', 'Air erases blue light'],
+      hint: 'Violet bends more sharply than red when light slows down in water!',
+      fact: 'Refraction causes a drinking straw in water to look slightly bent at the surface!',
+    },
+    {
+      title: 'Condensation',
+      prompt: 'When cool night air turns invisible water vapor into morning dew on grass blades, what occurred?',
+      answer: 'Condensation',
+      wrong: ['Erosion', 'Combustion'],
+      hint: 'Gas cools back down into tiny liquid droplets!',
+      fact: 'Condensation is also how droplets form on the outside of an ice-cold glass!',
     },
   ],
 };
@@ -766,14 +1264,18 @@ function buildScienceOrPatternPuzzle(
   tileY: number,
   isBonusChest: boolean,
   ageTier: AgeTier,
-  seed: number
+  seed: number,
+  levelNumber: number
 ): GatePuzzle {
+  const s = Math.abs(seed) + Math.max(0, levelNumber - 1);
+
   // Alternate between visual shape+color pattern sequences and science facts
-  if (Math.abs(seed) % 2 === 0) {
+  if (s % 2 === 0) {
     const tokens = shuffle(PATTERN_TOKENS, seed);
     const a = tokens[0];
     const b = tokens[1];
     const c = tokens[2];
+    const d = tokens[3];
     let seq: PatternToken[];
     let answerToken: PatternToken;
     let hintText: string;
@@ -781,15 +1283,27 @@ function buildScienceOrPatternPuzzle(
     if (ageTier === 'sprout') {
       seq = [a, b, a, b, a];
       answerToken = b;
-      hintText = `Look at the back-and-forth rhythm: ${a.label}, ${b.label}, ${a.label}, ${b.label}...`;
+      hintText = `Look at the back-and-forth beat: ${a.label}, ${b.label}, ${a.label}, ${b.label}...`;
     } else if (ageTier === 'explorer') {
-      seq = [a, b, c, a, b];
-      answerToken = c;
-      hintText = `The pattern repeats in threes: ${a.label}, ${b.label}, ${c.label}!`;
+      if ((s >> 1) % 2 === 0) {
+        seq = [a, b, c, a, b];
+        answerToken = c;
+        hintText = `The pattern repeats in threes: ${a.label}, ${b.label}, ${c.label}!`;
+      } else {
+        seq = [a, b, b, a, b];
+        answerToken = b;
+        hintText = `Notice the 1-then-2 rhythm: ${a.label}, ${b.label}, ${b.label}!`;
+      }
     } else {
-      seq = [a, a, b, c, a, a, b];
-      answerToken = c;
-      hintText = `Notice the 4-beat rhythm: two ${a.label}s, one ${b.label}, then one ${c.label}!`;
+      if ((s >> 1) % 2 === 0) {
+        seq = [a, a, b, c, a, a, b];
+        answerToken = c;
+        hintText = `Notice the 4-beat block: two ${a.label}s, one ${b.label}, then one ${c.label}!`;
+      } else {
+        seq = [a, b, c, d, a, b];
+        answerToken = c;
+        hintText = `Four distinct runes cycle in order: ${a.label}, ${b.label}, ${c.label}, ${d.label}!`;
+      }
     }
 
     const distractors = tokens
@@ -810,7 +1324,12 @@ function buildScienceOrPatternPuzzle(
       isBonusChest,
       category: 'science',
       title: 'Pattern Lock',
-      prompt: 'Which shape & color completes the glowing pattern?',
+      prompt:
+        ageTier === 'sprout'
+          ? 'What shape comes next in the line?'
+          : ageTier === 'master'
+            ? 'Decode the multi-rune cycle to predict the missing symbol:'
+            : 'Which shape & color completes the glowing pattern?',
       visualAid: {
         kind: 'pattern',
         patternSequence: seq,
@@ -823,7 +1342,7 @@ function buildScienceOrPatternPuzzle(
   }
 
   const bank = SCIENCE_BANK[ageTier];
-  const item = bank[Math.abs(seed) % bank.length];
+  const item = bank[s % bank.length];
   const { choices, correctIndex } = makeChoices(
     { label: item.answer },
     [{ label: item.wrong[0] }, { label: item.wrong[1] }],
@@ -852,7 +1371,8 @@ export function generatePuzzle(
   isBonusChest: boolean,
   ageTier: AgeTier,
   track: LearningTrack,
-  seed: number
+  seed: number,
+  levelNumber = 1
 ): GatePuzzle {
   let chosen: 'math' | 'words' | 'science';
   if (track === 'mixed') {
@@ -862,13 +1382,19 @@ export function generatePuzzle(
     chosen = track;
   }
 
-  if (chosen === 'math') {
-    return buildMathPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed);
-  }
-  if (chosen === 'words') {
-    return buildWordPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed);
-  }
-  return buildScienceOrPatternPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed);
+  const puzzle =
+    chosen === 'math'
+      ? buildMathPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed, levelNumber)
+      : chosen === 'words'
+        ? buildWordPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed, levelNumber)
+        : buildScienceOrPatternPuzzle(id, tileX, tileY, isBonusChest, ageTier, seed, levelNumber);
+
+  const profile = DIFFICULTY_PROFILES[ageTier];
+  return {
+    ...puzzle,
+    difficultyTier: ageTier,
+    difficultyBadge: profile.badge,
+  };
 }
 
 export function isShapeKind(value: string): value is ShapeKind {

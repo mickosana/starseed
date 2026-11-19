@@ -361,7 +361,8 @@ export function buildLevel(
           tile === 'chest',
           ageTier,
           track,
-          levelNumber * 97 + puzzleCounter * 31 + x * 7 + y * 13
+          levelNumber * 97 + puzzleCounter * 31 + x * 7 + y * 13,
+          levelNumber
         );
       }
     }

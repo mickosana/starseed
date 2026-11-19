@@ -20,7 +20,7 @@ This workspace includes a pre-configured **Capacitor Android** project (`android
 ### Prerequisites
 - Node.js 20+
 - Java JDK 21
-- Android Studio (or Android SDK command-line tools with API 34/35)
+- Android Studio (or Android SDK command-line tools with API 36)
 
 ### Build Commands
 ```bash

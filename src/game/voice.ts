@@ -497,6 +497,7 @@ function speakWithBrowserSpeech(
   text: string,
   gen: number,
   options?: {
+    rate?: number;
     onLoading?: () => void;
     onStart?: () => void;
     onEnd?: () => void;
@@ -548,7 +549,7 @@ function speakWithBrowserSpeech(
       activeUtterance = utter; // Prevent Chrome GC mid-speech
       utter.lang = 'en-US';
       utter.volume = 1;
-      utter.rate = 0.94;
+      utter.rate = Math.min(1.25, Math.max(0.7, options?.rate ?? 0.94));
       utter.pitch = 1.05;
       if (preferred) {
         utter.voice = preferred;
@@ -705,6 +706,7 @@ export function buildSpokenPuzzlePrompt(puzzle: GatePuzzle): string {
 export function speakText(
   text: string,
   options?: {
+    rate?: number;
     onLoading?: () => void;
     onStart?: () => void;
     onEnd?: () => void;
