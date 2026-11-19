@@ -4,10 +4,11 @@ export type VisionEngineMode = 'off' | 'initializing' | 'ai-pose' | 'motion-cv' 
 
 export interface DetectedActions {
   mode: VisionEngineMode;
-  runIntensity: number; // 0..1 continuous active running/marching cadence
-  jumpPulse: boolean; // edge-triggered jump event
-  grabActive: boolean; // reaching / raising hand to grab collectibles
-  steerX: number; // -1..1 leaning / stepping left or right
+  runIntensity: number; // 0..1 continuous hand-running cadence (0 = stopped)
+  jumpPulse: boolean; // edge-triggered jump when lifting hands
+  jumpActive: boolean; // true briefly / while hands are lifted up
+  grabActive: boolean; // auto-reach aura during jump or wide hand stretch
+  steerX: number; // -1..1 stretching left hand (-1) or right hand (+1)
   confidence: number;
   errorMessage?: string;
 }
@@ -26,11 +27,11 @@ const POSE_CONNECTIONS: Array<[number, number]> = [
   [11, 23],
   [12, 24], // torso
   [23, 24], // hips
-  [23, 25],
-  [25, 27], // left leg
-  [24, 26],
-  [26, 28], // right leg
 ];
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
 
 export class ActionVisionEngine {
   private landmarker: PoseLandmarker | null = null;
@@ -40,20 +41,35 @@ export class ActionVisionEngine {
   private offscreenCanvas: HTMLCanvasElement;
   private offscreenCtx: CanvasRenderingContext2D | null;
   private prevLuma: Uint8Array | null = null;
+  private bgLuma: Float32Array | null = null;
 
   private mode: VisionEngineMode = 'off';
   private errorMessage: string | undefined;
   private running = false;
   private timerId = 0;
 
-  // Pose kinematic tracking state
-  private baselineHipY = 0.62;
-  private prevHipY = 0.62;
-  private prevLeftKneeY = 0.78;
-  private prevRightKneeY = 0.78;
+  // Hand & upper-body tracking state
+  private hasPrevArmSample = false;
+  private prevLWristX = 0.5;
+  private prevLWristY = 0.5;
+  private prevRWristX = 0.5;
+  private prevRWristY = 0.5;
+  private prevLElbowX = 0.5;
+  private prevLElbowY = 0.5;
+  private prevRElbowX = 0.5;
+  private prevRElbowY = 0.5;
+  private prevShoulderY = 0.45;
+
+  private smoothedArmSpeed = 0;
+  private lastPumpActiveAt = 0;
   private runEnergy = 0;
+
+  private handsWereUp = false;
+  private handsUpHoldMs = 0;
   private lastJumpAt = 0;
   private pendingJump = false;
+  private jumpDisplayTimer = 0;
+
   private grabTimer = 0;
   private steerSmoothed = 0;
   private lastSampleTs = 0;
@@ -116,20 +132,34 @@ export class ActionVisionEngine {
       await this.videoEl.play().catch(() => {});
     }
 
-    // Attempt to initialize MediaPipe PoseLandmarker AI model; fall back cleanly to optical CV if blocked
+    // Attempt to initialize MediaPipe PoseLandmarker (GPU first, then CPU), falling back cleanly to local CV
     try {
       const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_CDN);
-      this.landmarker = await PoseLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: POSE_MODEL_URL,
-          delegate: 'GPU',
-        },
-        runningMode: 'VIDEO',
-        numPoses: 1,
-        minPoseDetectionConfidence: 0.45,
-        minPosePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
+      try {
+        this.landmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: POSE_MODEL_URL,
+            delegate: 'GPU',
+          },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.45,
+          minPosePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        });
+      } catch {
+        this.landmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: POSE_MODEL_URL,
+            delegate: 'CPU',
+          },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.45,
+          minPosePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        });
+      }
       this.mode = 'ai-pose';
     } catch {
       // Seamless local computer-vision fallback so action detection still works offline
@@ -137,6 +167,7 @@ export class ActionVisionEngine {
       this.mode = 'motion-cv';
     }
 
+    this.resetTrackingState();
     this.running = true;
     this.lastSampleTs = performance.now();
     this.scheduleLoop();
@@ -161,14 +192,27 @@ export class ActionVisionEngine {
       this.landmarker = null;
     }
     this.prevLuma = null;
+    this.bgLuma = null;
     this.mode = 'off';
+    this.resetTrackingState();
+  }
+
+  private resetTrackingState(): void {
+    this.hasPrevArmSample = false;
+    this.smoothedArmSpeed = 0;
+    this.lastPumpActiveAt = 0;
     this.runEnergy = 0;
+    this.handsWereUp = false;
+    this.handsUpHoldMs = 0;
+    this.pendingJump = false;
+    this.jumpDisplayTimer = 0;
+    this.grabTimer = 0;
     this.steerSmoothed = 0;
   }
 
   private scheduleLoop(): void {
     if (!this.running) return;
-    // Process at ~22 FPS to keep CPU/GPU crisp for the 60fps 3D Three.js forest
+    // Process at ~22 FPS to keep CPU/GPU crisp for the 3D forest
     this.timerId = window.setTimeout(() => {
       this.processFrame();
       this.scheduleLoop();
@@ -186,7 +230,7 @@ export class ActionVisionEngine {
       try {
         const result = this.landmarker.detectForVideo(this.videoEl, now);
         const landmarks = result.landmarks?.[0];
-        if (landmarks && landmarks.length >= 29) {
+        if (landmarks && landmarks.length >= 17) {
           this.analyzePoseLandmarks(landmarks, now, dt);
           this.drawOverlay(landmarks);
           return;
@@ -201,68 +245,160 @@ export class ActionVisionEngine {
   }
 
   private analyzePoseLandmarks(lm: NormalizedLandmark[], now: number, dt: number): void {
-    const nose = lm[0];
     const lShoulder = lm[11];
     const rShoulder = lm[12];
+    const lElbow = lm[13];
+    const rElbow = lm[14];
     const lWrist = lm[15];
     const rWrist = lm[16];
-    const lHip = lm[23];
-    const rHip = lm[24];
-    const lKnee = lm[25];
-    const rKnee = lm[26];
+
+    const shouldersVisible =
+      (lShoulder.visibility ?? 0.6) > 0.2 || (rShoulder.visibility ?? 0.6) > 0.2;
+    if (!shouldersVisible) {
+      this.runEnergy = Math.max(0, this.runEnergy - dt * 5.0);
+      this.steerSmoothed += (0 - this.steerSmoothed) * Math.min(1, dt * 8);
+      this.jumpDisplayTimer = Math.max(0, this.jumpDisplayTimer - dt);
+      this.grabTimer = Math.max(0, this.grabTimer - dt);
+      this.emitState(0.35);
+      return;
+    }
 
     const shoulderMidY = (lShoulder.y + rShoulder.y) * 0.5;
     const shoulderMidX = (lShoulder.x + rShoulder.x) * 0.5;
-    const hipMidY =
-      (lHip.visibility ?? 0.5) > 0.35 || (rHip.visibility ?? 0.5) > 0.35
-        ? (lHip.y + rHip.y) * 0.5
-        : shoulderMidY + 0.25;
+    const shoulderSpan = Math.max(
+      0.11,
+      Math.hypot(lShoulder.x - rShoulder.x, lShoulder.y - rShoulder.y)
+    );
 
-    // Smoothly adapt standing baseline hip height
-    this.baselineHipY += (hipMidY - this.baselineHipY) * Math.min(1, dt * 1.4);
+    const lWristVis = lWrist.visibility ?? 0.6;
+    const rWristVis = rWrist.visibility ?? 0.6;
+    const lElbowVis = lElbow.visibility ?? 0.6;
+    const rElbowVis = rElbow.visibility ?? 0.6;
 
-    // 1. Detect JUMP: sharp upward hip/shoulder lift above baseline
-    const liftAboveBase = this.baselineHipY - hipMidY;
-    const upwardVel = (this.prevHipY - hipMidY) / dt;
-    if (
-      (liftAboveBase > 0.048 || upwardVel > 0.42) &&
-      now - this.lastJumpAt > 520
-    ) {
-      this.pendingJump = true;
-      this.lastJumpAt = now;
-    }
-    this.prevHipY = hipMidY;
+    // 1. LIFT HANDS -> JUMP
+    // Works whether raising both hands above shoulders or raising one hand high above shoulder/chin height
+    const leftHandRaised =
+      (lWristVis > 0.2 && lWrist.y < lShoulder.y - 0.14 * shoulderSpan) ||
+      (lWristVis <= 0.2 && lElbowVis > 0.25 && lElbow.y < lShoulder.y - 0.02 * shoulderSpan);
+    const rightHandRaised =
+      (rWristVis > 0.2 && rWrist.y < rShoulder.y - 0.14 * shoulderSpan) ||
+      (rWristVis <= 0.2 && rElbowVis > 0.25 && rElbow.y < rShoulder.y - 0.02 * shoulderSpan);
+    const oneHandHigh =
+      (lWristVis > 0.22 && lWrist.y < shoulderMidY - 0.32 * shoulderSpan) ||
+      (rWristVis > 0.22 && rWrist.y < shoulderMidY - 0.32 * shoulderSpan);
+    const shoulderJumpImpulse = (this.prevShoulderY - shoulderMidY) / dt > 0.62;
+    this.prevShoulderY = shoulderMidY;
 
-    // 2. Detect RUNNING / ACTIVE STEPPING: knee cadence + vertical body bounce
-    const lKneeVel = Math.abs(lKnee.y - this.prevLeftKneeY) / dt;
-    const rKneeVel = Math.abs(rKnee.y - this.prevRightKneeY) / dt;
-    this.prevLeftKneeY = lKnee.y;
-    this.prevRightKneeY = rKnee.y;
-
-    const bounceSignal = Math.min(1, (lKneeVel + rKneeVel) * 0.55 + Math.abs(upwardVel) * 0.7);
-    if (bounceSignal > 0.24) {
-      this.runEnergy = Math.min(1, this.runEnergy + dt * 3.4);
+    const handsUp = (leftHandRaised && rightHandRaised) || oneHandHigh || shoulderJumpImpulse;
+    if (handsUp) {
+      this.handsUpHoldMs += dt * 1000;
+      const edgeTriggered = !this.handsWereUp && now - this.lastJumpAt > 360;
+      const sustainedRetrigger = this.handsUpHoldMs >= 780 && now - this.lastJumpAt > 780;
+      if (edgeTriggered || sustainedRetrigger) {
+        this.pendingJump = true;
+        this.lastJumpAt = now;
+        this.handsUpHoldMs = 0;
+        this.jumpDisplayTimer = 0.42;
+        this.grabTimer = 0.35;
+      }
     } else {
-      this.runEnergy = Math.max(0, this.runEnergy - dt * 1.65);
+      this.handsUpHoldMs = 0;
+    }
+    this.handsWereUp = handsUp;
+    this.jumpDisplayTimer = Math.max(0, this.jumpDisplayTimer - dt);
+
+    // 2. STRETCH LEFT HAND OR RIGHT HAND -> STEER LEFT / RIGHT (mirrored to match TV preview)
+    const shoulderMidSX = 1 - shoulderMidX;
+    const candidateSX: number[] = [];
+    if (lWristVis > 0.22) candidateSX.push(1 - lWrist.x);
+    if (rWristVis > 0.22) candidateSX.push(1 - rWrist.x);
+    if (lElbowVis > 0.28) candidateSX.push(1 - lElbow.x);
+    if (rElbowVis > 0.28) candidateSX.push(1 - rElbow.x);
+
+    let leftmostSX = shoulderMidSX;
+    let rightmostSX = shoulderMidSX;
+    for (const sx of candidateSX) {
+      if (sx < leftmostSX) leftmostSX = sx;
+      if (sx > rightmostSX) rightmostSX = sx;
     }
 
-    // 3. Detect GRAB / REACH: hand raised near/above shoulder OR arm reaching wide
-    const leftHandUp = lWrist.y < lShoulder.y + 0.03;
-    const rightHandUp = rWrist.y < rShoulder.y + 0.03;
-    const wideReach =
-      Math.abs(lWrist.x - lShoulder.x) > 0.22 || Math.abs(rWrist.x - rShoulder.x) > 0.22;
-    if (leftHandUp || rightHandUp || wideReach) {
-      this.grabTimer = 0.28;
+    const leftOutward = (shoulderMidSX - leftmostSX) / shoulderSpan;
+    const rightOutward = (rightmostSX - shoulderMidSX) / shoulderSpan;
+    const leftStretch = clamp((leftOutward - 0.82) / 0.65, 0, 1);
+    const rightStretch = clamp((rightOutward - 0.82) / 0.65, 0, 1);
+
+    const rawSteer = rightStretch - leftStretch;
+    const deadzonedSteer = Math.abs(rawSteer) < 0.12 ? 0 : clamp(rawSteer, -1, 1);
+    this.steerSmoothed += (deadzonedSteer - this.steerSmoothed) * Math.min(1, dt * 11);
+
+    if (Math.abs(deadzonedSteer) > 0.45) {
+      this.grabTimer = Math.max(this.grabTimer, 0.22);
     } else {
       this.grabTimer = Math.max(0, this.grabTimer - dt);
     }
 
-    // 4. Detect STEER LEFT / RIGHT: mirrored webcam X so moving right in real life steers right on TV
-    const bodyX = (shoulderMidX + nose.x) * 0.5;
-    const mirroredOffset = (0.5 - bodyX) * 2.8; // mirrored!
-    const deadzoned =
-      Math.abs(mirroredOffset) < 0.14 ? 0 : Math.max(-1, Math.min(1, mirroredOffset));
-    this.steerSmoothed += (deadzoned - this.steerSmoothed) * Math.min(1, dt * 8);
+    // 3. RUNNING MOTIONS WITH HANDS -> RUN (AND STOP WHEN HANDS STOP!)
+    if (!this.hasPrevArmSample) {
+      this.prevLWristX = lWrist.x;
+      this.prevLWristY = lWrist.y;
+      this.prevRWristX = rWrist.x;
+      this.prevRWristY = rWrist.y;
+      this.prevLElbowX = lElbow.x;
+      this.prevLElbowY = lElbow.y;
+      this.prevRElbowX = rElbow.x;
+      this.prevRElbowY = rElbow.y;
+      this.hasPrevArmSample = true;
+    } else {
+      const lWristVel =
+        lWristVis > 0.2
+          ? Math.hypot(lWrist.x - this.prevLWristX, lWrist.y - this.prevLWristY) /
+            (dt * shoulderSpan)
+          : 0;
+      const rWristVel =
+        rWristVis > 0.2
+          ? Math.hypot(rWrist.x - this.prevRWristX, rWrist.y - this.prevRWristY) /
+            (dt * shoulderSpan)
+          : 0;
+      const lElbowVel =
+        lElbowVis > 0.25
+          ? Math.hypot(lElbow.x - this.prevLElbowX, lElbow.y - this.prevLElbowY) /
+            (dt * shoulderSpan)
+          : 0;
+      const rElbowVel =
+        rElbowVis > 0.25
+          ? Math.hypot(rElbow.x - this.prevRElbowX, rElbow.y - this.prevRElbowY) /
+            (dt * shoulderSpan)
+          : 0;
+
+      this.prevLWristX = lWrist.x;
+      this.prevLWristY = lWrist.y;
+      this.prevRWristX = rWrist.x;
+      this.prevRWristY = rWrist.y;
+      this.prevLElbowX = lElbow.x;
+      this.prevLElbowY = lElbow.y;
+      this.prevRElbowX = rElbow.x;
+      this.prevRElbowY = rElbow.y;
+
+      const combinedArmVel =
+        Math.max(lWristVel, rWristVel) * 0.65 +
+        (lWristVel + rWristVel) * 0.35 +
+        (lElbowVel + rElbowVel) * 0.25;
+
+      // Ignore tiny webcam landmark noise (< 0.78 shoulder-spans/s) and cap peak before smoothing for crisp stopping
+      const effectiveSpeed = clamp(combinedArmVel - 0.78, 0, 3.6);
+      this.smoothedArmSpeed +=
+        (effectiveSpeed - this.smoothedArmSpeed) * Math.min(1, dt * 15);
+
+      if (this.smoothedArmSpeed > 0.45) {
+        this.lastPumpActiveAt = now;
+        const targetEnergy = clamp(this.smoothedArmSpeed / 2.5, 0.35, 1);
+        this.runEnergy += (targetEnergy - this.runEnergy) * Math.min(1, dt * 9);
+      } else if (now - this.lastPumpActiveAt > 140) {
+        // Hand pumping stopped: drop quickly so the character stops!
+        this.runEnergy = Math.max(0, this.runEnergy - dt * 6.5);
+        if (this.runEnergy < 0.06) this.runEnergy = 0;
+      }
+    }
 
     this.emitState(0.92);
   }
@@ -272,7 +408,7 @@ export class ActionVisionEngine {
     const w = this.offscreenCanvas.width;
     const h = this.offscreenCanvas.height;
 
-    // Draw mirrored frame
+    // Draw mirrored frame so left/right zones align directly with TV preview
     this.offscreenCtx.save();
     this.offscreenCtx.scale(-1, 1);
     this.offscreenCtx.drawImage(this.videoEl, -w, 0, w, h);
@@ -285,26 +421,52 @@ export class ActionVisionEngine {
       luma[i] = (frame[idx] * 3 + frame[idx + 1] * 6 + frame[idx + 2]) / 10;
     }
 
-    if (!this.prevLuma) {
+    if (!this.prevLuma || !this.bgLuma) {
       this.prevLuma = luma;
+      this.bgLuma = new Float32Array(luma);
       return;
     }
 
-    let totalMotion = 0;
-    let upperMotion = 0;
-    let weightedX = 0;
-    let weightedY = 0;
+    let centerPumpMotion = 0;
+    let centerPixels = 0;
+    let upperLiftMotion = 0;
+    let upperPixels = 0;
+    let leftWingPresence = 0;
+    let rightWingPresence = 0;
+    let wingPixels = 0;
 
     for (let y = 0; y < h; y++) {
+      const ny = y / h;
       for (let x = 0; x < w; x++) {
+        const nx = x / w;
         const i = y * w + x;
         const diff = Math.abs(luma[i] - this.prevLuma[i]);
-        if (diff > 22) {
-          totalMotion += diff;
-          weightedX += (x / w - 0.5) * diff;
-          weightedY += (y / h) * diff;
-          if (y < h * 0.34) {
-            upperMotion += diff;
+
+        // Slowly adapt static room background where pixels aren't moving
+        if (diff < 12) {
+          this.bgLuma[i] += (luma[i] - this.bgLuma[i]) * 0.025;
+        }
+        const fg = Math.abs(luma[i] - this.bgLuma[i]);
+
+        // Center chest/arms running zone
+        if (nx >= 0.22 && nx <= 0.78 && ny >= 0.28 && ny <= 0.9) {
+          centerPixels++;
+          if (diff > 18) centerPumpMotion += diff;
+        }
+
+        // Top overhead hand-lift zone for jumping
+        if (nx >= 0.14 && nx <= 0.86 && ny < 0.28) {
+          upperPixels++;
+          if (diff > 20 || fg > 32) upperLiftMotion += Math.max(diff, fg * 0.65);
+        }
+
+        // Left / right stretched-hand steering wings
+        if (ny >= 0.16 && ny <= 0.84) {
+          if (nx < 0.24) {
+            wingPixels++;
+            if (diff > 18 || fg > 26) leftWingPresence += Math.max(diff, fg * 0.7);
+          } else if (nx > 0.76) {
+            if (diff > 18 || fg > 26) rightWingPresence += Math.max(diff, fg * 0.7);
           }
         }
       }
@@ -312,30 +474,49 @@ export class ActionVisionEngine {
 
     this.prevLuma = luma;
 
-    const avgMotion = totalMotion / (w * h);
-    if (avgMotion > 1.8) {
-      this.runEnergy = Math.min(1, this.runEnergy + dt * 3.2);
+    // 1. Hand lift jump detection
+    const upperScore = upperPixels > 0 ? upperLiftMotion / upperPixels : 0;
+    const handsUpCv = upperScore > 4.2;
+    if (handsUpCv) {
+      this.handsUpHoldMs += dt * 1000;
+      const edgeTriggered = !this.handsWereUp && now - this.lastJumpAt > 380;
+      const sustainedRetrigger = this.handsUpHoldMs >= 800 && now - this.lastJumpAt > 800;
+      if (edgeTriggered || sustainedRetrigger) {
+        this.pendingJump = true;
+        this.lastJumpAt = now;
+        this.handsUpHoldMs = 0;
+        this.jumpDisplayTimer = 0.42;
+        this.grabTimer = 0.35;
+      }
     } else {
-      this.runEnergy = Math.max(0, this.runEnergy - dt * 1.5);
+      this.handsUpHoldMs = 0;
     }
+    this.handsWereUp = handsUpCv;
+    this.jumpDisplayTimer = Math.max(0, this.jumpDisplayTimer - dt);
 
-    const upperRatio = totalMotion > 0 ? upperMotion / totalMotion : 0;
-    if (upperMotion / (w * h * 0.34) > 3.6 && upperRatio > 0.38 && now - this.lastJumpAt > 560) {
-      this.pendingJump = true;
-      this.lastJumpAt = now;
-      this.grabTimer = 0.25;
-    } else if (upperMotion / (w * h * 0.34) > 2.4) {
-      this.grabTimer = 0.25;
+    // 2. Left/Right hand wing steer
+    const halfWing = Math.max(1, wingPixels);
+    const leftScore = clamp((leftWingPresence / halfWing - 3.0) / 8.0, 0, 1);
+    const rightScore = clamp((rightWingPresence / halfWing - 3.0) / 8.0, 0, 1);
+    const rawSteer = rightScore - leftScore;
+    const deadzonedSteer = Math.abs(rawSteer) < 0.14 ? 0 : rawSteer;
+    this.steerSmoothed += (deadzonedSteer - this.steerSmoothed) * Math.min(1, dt * 9);
+
+    if (Math.abs(deadzonedSteer) > 0.4) {
+      this.grabTimer = Math.max(this.grabTimer, 0.22);
     } else {
       this.grabTimer = Math.max(0, this.grabTimer - dt);
     }
 
-    if (totalMotion > 400) {
-      const rawSteer = Math.max(-1, Math.min(1, (weightedX / totalMotion) * 4.5));
-      const deadzoned = Math.abs(rawSteer) < 0.14 ? 0 : rawSteer;
-      this.steerSmoothed += (deadzoned - this.steerSmoothed) * Math.min(1, dt * 6);
-    } else {
-      this.steerSmoothed += (0 - this.steerSmoothed) * Math.min(1, dt * 4);
+    // 3. Hand-pumping running cadence -> Stop immediately when hands stop
+    const pumpScore = centerPixels > 0 ? centerPumpMotion / centerPixels : 0;
+    if (pumpScore > 2.2) {
+      this.lastPumpActiveAt = now;
+      const targetEnergy = clamp((pumpScore - 1.8) / 7.5, 0.35, 1);
+      this.runEnergy += (targetEnergy - this.runEnergy) * Math.min(1, dt * 8.5);
+    } else if (now - this.lastPumpActiveAt > 170) {
+      this.runEnergy = Math.max(0, this.runEnergy - dt * 5.6);
+      if (this.runEnergy < 0.06) this.runEnergy = 0;
     }
 
     this.emitState(0.68);
@@ -368,14 +549,23 @@ export class ActionVisionEngine {
       ctx.stroke();
     }
 
-    // Highlight hands in bright gold when grabbing
-    const handIndices = [15, 16];
-    for (const idx of handIndices) {
+    // Color-code wrists for clear visual feedback: Cyan=Jump, Gold=Steer, Green=Running
+    const handColor =
+      this.jumpDisplayTimer > 0
+        ? '#38BDF8'
+        : Math.abs(this.steerSmoothed) > 0.2
+          ? '#FBBF24'
+          : this.runEnergy > 0.2
+            ? '#34D399'
+            : '#A7F3D0';
+    const handRadius = this.jumpDisplayTimer > 0 || Math.abs(this.steerSmoothed) > 0.2 ? 6 : 4;
+
+    for (const idx of [15, 16]) {
       const pt = landmarks[idx];
       if (!pt) continue;
-      ctx.fillStyle = this.grabTimer > 0 ? '#FBBF24' : '#6EE7B7';
+      ctx.fillStyle = handColor;
       ctx.beginPath();
-      ctx.arc((1 - pt.x) * w, pt.y * h, this.grabTimer > 0 ? 5.5 : 3.5, 0, Math.PI * 2);
+      ctx.arc((1 - pt.x) * w, pt.y * h, handRadius, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -388,6 +578,7 @@ export class ActionVisionEngine {
       mode: this.mode,
       runIntensity: this.runEnergy,
       jumpPulse,
+      jumpActive: this.jumpDisplayTimer > 0 || this.handsWereUp,
       grabActive: this.grabTimer > 0,
       steerX: this.steerSmoothed,
       confidence,

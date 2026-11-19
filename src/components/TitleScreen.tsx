@@ -648,7 +648,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Single flat control-hint line */}
       <div className="relative z-10 px-6 sm:px-12 lg:px-16 pb-4 pt-2">
         <p className="text-xs sm:text-sm text-emerald-100/75 font-medium">
-          Arrows / Joystick Steer · OK / Space Hop · G Grab · Camera AI Run, Jump & Reach · Esc Pause
+          Arrows / Joystick Steer · OK / Space Hop · Camera AI: Pump Hands Run, Arms Out Steer, Hands Up Jump · Esc Pause
         </p>
       </div>
     </div>

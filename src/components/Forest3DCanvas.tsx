@@ -131,6 +131,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       mode: 'off',
       runIntensity: 0,
       jumpPulse: false,
+      jumpActive: false,
       grabActive: false,
       steerX: 0,
       confidence: 0,
@@ -227,6 +228,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           mode: 'off',
           runIntensity: 0,
           jumpPulse: false,
+          jumpActive: false,
           grabActive: false,
           steerX: 0,
           confidence: 0,
@@ -893,16 +895,24 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
               1
             );
 
-            // Running Speed: Camera AI drives speed directly from active running/stepping,
+            // Running Speed: Camera AI drives speed from hand-running motions & stops when hands stop,
             // while Joystick / Remote / Touch provides steady forest jog + sprint boost
             let targetSpeed = 0;
-            if (flagsRef.current.cameraEnabled && sim.visionRunIntensity > 0.05) {
-              targetSpeed = 3.8 + sim.visionRunIntensity * 8.2;
+            let cameraBraking = false;
+            if (flagsRef.current.cameraEnabled && sim.visionRunIntensity > 0.08) {
+              targetSpeed = 4.2 + sim.visionRunIntensity * 7.8;
             } else if (flagsRef.current.cameraEnabled) {
-              // Gentle auto-walk if they press keys/joystick even while camera is on
               const manualDrive =
-                sim.keyUp || Math.abs(sim.touchSteerY) > 0.2 || gpSpeedBoost > 0 || Math.abs(keySteer) > 0;
-              targetSpeed = manualDrive ? 7.8 : 0.0;
+                sim.keyUp || Math.abs(sim.touchSteerY) > 0.2 || gpSpeedBoost > 0;
+              if (manualDrive) {
+                targetSpeed = 7.8;
+              } else if (!sim.onGround) {
+                // Keep horizontal jump momentum while hands are lifted over an obstacle
+                targetSpeed = sim.forwardSpeed;
+              } else {
+                targetSpeed = 0.0;
+                cameraBraking = true;
+              }
             } else {
               // TV Remote / Joystick / Tablet mode: fun forest trot + sprint when holding Up
               const sprint = sim.keyUp || gpSpeedBoost > 0.3 || sim.touchSteerY < -0.35;
@@ -910,11 +920,20 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
               targetSpeed = sprint ? 11.2 : slow ? 3.8 : 7.4;
             }
 
-            sim.forwardSpeed = THREE.MathUtils.damp(sim.forwardSpeed, targetSpeed, 6.5, dt);
+            const speedDamp = cameraBraking ? 13 : 6.5;
+            sim.forwardSpeed = THREE.MathUtils.damp(sim.forwardSpeed, targetSpeed, speedDamp, dt);
+            if (cameraBraking && sim.forwardSpeed < 0.14) {
+              sim.forwardSpeed = 0;
+            }
             sim.playerZ -= sim.forwardSpeed * dt;
 
-            // Lateral steering across forest trail (-3.6m .. +3.6m)
-            const targetX = THREE.MathUtils.clamp(sim.playerX + combinedSteer * 7.2 * dt, -3.5, 3.5);
+            // Lateral steering across forest trail (-3.5m .. +3.5m)
+            const steerRate = flagsRef.current.cameraEnabled ? 8.2 : 7.2;
+            const targetX = THREE.MathUtils.clamp(
+              sim.playerX + combinedSteer * steerRate * dt,
+              -3.5,
+              3.5
+            );
             sim.playerX = THREE.MathUtils.damp(sim.playerX, targetX, 14, dt);
 
             // 3. Jump / Hop Action
@@ -1323,23 +1342,32 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
                 </div>
               )}
             </div>
-            <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-100 bg-[#0A1F18]">
-              <span>
-                {visionState.mode === 'ai-pose'
-                  ? 'AI Pose'
-                  : visionState.mode === 'motion-cv'
-                    ? 'Motion CV'
-                    : visionState.mode === 'initializing'
-                      ? 'Starting...'
-                      : 'Camera'}
-              </span>
-              <span className="text-amber-300">
-                {visionState.grabActive
-                  ? 'GRAB'
-                  : visionState.runIntensity > 0.25
-                    ? 'RUNNING'
-                    : 'READY'}
-              </span>
+            <div className="px-2.5 py-1.5 bg-[#0A1F18] space-y-0.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-100">
+                <span>
+                  {visionState.mode === 'ai-pose'
+                    ? 'AI Pose'
+                    : visionState.mode === 'motion-cv'
+                      ? 'Motion CV'
+                      : visionState.mode === 'initializing'
+                        ? 'Starting...'
+                        : 'Camera'}
+                </span>
+                <span className="text-amber-300">
+                  {visionState.jumpActive
+                    ? 'JUMP!'
+                    : visionState.steerX < -0.25
+                      ? 'LEFT'
+                      : visionState.steerX > 0.25
+                        ? 'RIGHT'
+                        : visionState.runIntensity > 0.12
+                          ? 'RUNNING'
+                          : 'STOPPED'}
+                </span>
+              </div>
+              <p className="text-[10px] leading-tight text-emerald-200/80">
+                Pump hands: Run · Arms out: Steer · Lift hands: Jump
+              </p>
             </div>
           </div>
         )}
