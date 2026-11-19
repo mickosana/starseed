@@ -16,8 +16,9 @@ export const DIFFICULTY_PROFILES: Record<AgeTier, DifficultyProfile> = {
     ageLabel: 'Ages 4–6',
     badge: 'Sprout · Ages 4–6',
     vocabularyLevel: 'Early Sight Words & Visual Counting',
-    summary: 'Short everyday words, visual star counting, and slower Read Aloud.',
+    summary: 'Short everyday words, visual star counting, and slower Read Aloud (-15 pts/wrong).',
     speechRate: 0.86,
+    wrongAnswerPenalty: 15,
   },
   explorer: {
     tier: 'explorer',
@@ -25,8 +26,9 @@ export const DIFFICULTY_PROFILES: Record<AgeTier, DifficultyProfile> = {
     ageLabel: 'Ages 7–9',
     badge: 'Explorer · Ages 7–9',
     vocabularyLevel: 'Grade 2–4 Vocabulary & Multi-Digit Math',
-    summary: 'Compound words, times tables, skip-counting, and habitat science.',
+    summary: 'Compound words, times tables, skip-counting, and habitat science (-30 pts/wrong).',
     speechRate: 0.94,
+    wrongAnswerPenalty: 30,
   },
   master: {
     tier: 'master',
@@ -34,8 +36,19 @@ export const DIFFICULTY_PROFILES: Record<AgeTier, DifficultyProfile> = {
     ageLabel: 'Ages 10+',
     badge: 'Master · Ages 10+',
     vocabularyLevel: 'Academic Roots, Multi-Step Logic & Earth Science',
-    summary: 'Greek/Latin roots, order of operations, algebra, fractions & ecosystems.',
+    summary: 'Greek/Latin roots, order of operations, algebra, fractions & ecosystems (-50 pts/wrong).',
     speechRate: 1.0,
+    wrongAnswerPenalty: 50,
+  },
+  adult: {
+    tier: 'adult',
+    label: 'Adult',
+    ageLabel: '18+ · Pro',
+    badge: 'Adult · Pro Challenge',
+    vocabularyLevel: 'Calculus, Algorithms, Rhetoric, GRE Vocab & Modern STEM',
+    summary: 'Calculus, matrices, probability, algorithms, quantum & bio science, rhetoric (-75 pts/wrong).',
+    speechRate: 1.05,
+    wrongAnswerPenalty: 75,
   },
 };
 
@@ -288,6 +301,298 @@ function buildMathPuzzle(
   const s = Math.abs(seed);
   const levelBoost = Math.max(0, Math.min(6, levelNumber - 1));
   const variant = s % 8;
+
+  if (ageTier === 'adult') {
+    if (variant === 0) {
+      // Calculus power-rule derivative at x0: f(x) = a*x^2 + b*x -> f'(x0) = 2*a*x0 + b
+      const a = 2 + (s % 4);
+      const b = 3 + ((s >> 2) % 6);
+      const x0 = 2 + ((s >> 1) % 3);
+      const ans = 2 * a * x0 + b;
+      const valueAtX = a * x0 * x0 + b * x0;
+      const missingPowerTwo = a * x0 + b;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [valueAtX, missingPowerTwo, ans + a]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Calculus Derivative',
+        prompt: `Given f(x) = ${a}x² + ${b}x, evaluate the derivative f′(${x0}):`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `d/dx (${a}x² + ${b}x) at x = ${x0}`,
+        },
+        choices,
+        correctIndex,
+        hint: `Apply the power rule: f′(x) = ${2 * a}x + ${b}, then substitute x = ${x0}.`,
+        funFact: 'The first derivative measures the instantaneous rate of change—from orbital velocity to financial sensitivity!',
+      };
+    }
+
+    if (variant === 1) {
+      // Definite integral ∫_0^b (2a*x + c) dx = a*b^2 + c*b
+      const a = 1 + (s % 3);
+      const b = 2 + ((s >> 1) % 4);
+      const c = 1 + ((s >> 2) % 5);
+      const ans = a * b * b + c * b;
+      const derivativeVal = 2 * a * b + c;
+      const noSquare = a * b + c * b;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [derivativeVal, noSquare, ans + b]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Definite Integral',
+        prompt: `Compute the definite integral (area under the curve) from 0 to ${b}:`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `∫₀^${b} (${2 * a}x + ${c}) dx = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `An antiderivative is ${a === 1 ? '' : a}x² + ${c}x. Evaluate at x = ${b} minus x = 0.`,
+        funFact: 'The Fundamental Theorem of Calculus links antiderivatives directly to accumulated area!',
+      };
+    }
+
+    if (variant === 2) {
+      // Logarithms: log_b(b^k) + log_b(b^m) = k + m
+      const bases = [
+        { val: 2, sub: '₂' },
+        { val: 3, sub: '₃' },
+        { val: 5, sub: '₅' },
+      ];
+      const base = bases[s % bases.length];
+      const k = 2 + ((s >> 1) % 3);
+      const m = 1 + ((s >> 2) % 3);
+      const n1 = Math.pow(base.val, k);
+      const n2 = Math.pow(base.val, m);
+      const ans = k + m;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [k * m, Math.max(1, ans - 1), ans + 2]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Logarithm Sum',
+        prompt: `Evaluate the sum of logarithms in base ${base.val}:`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `log${base.sub}(${n1}) + log${base.sub}(${n2}) = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `Ask what power of ${base.val} gives ${n1}, and what power gives ${n2}, then add those exponents.`,
+        funFact: 'Logarithms turn multiplication into addition—a key trick behind slide rules and Shannon information entropy!',
+      };
+    }
+
+    if (variant === 3) {
+      // Combinatorics C(n, 2) or C(n, 3)
+      const useTriples = s % 2 === 1;
+      if (!useTriples) {
+        const n = 6 + (s % 6);
+        const ans = (n * (n - 1)) / 2;
+        const permutations = n * (n - 1);
+        const { choices, correctIndex } = makeChoices(
+          { label: String(ans) },
+          buildNumericDistractors(ans, [permutations, ans + n, Math.max(3, ans - n + 2)]),
+          seed
+        );
+        return {
+          id,
+          targetTileX: tileX,
+          targetTileY: tileY,
+          isBonusChest,
+          category: 'math',
+          title: 'Combinatorics',
+          prompt: `How many unique 2-person teams can be chosen from ${n} candidates (order ignores sequence)?`,
+          visualAid: {
+            kind: 'equation',
+            equationText: `C(${n}, 2) = ?`,
+          },
+          choices,
+          correctIndex,
+          hint: `Compute n × (n − 1) ÷ 2 = (${n} × ${n - 1}) ÷ 2.`,
+          funFact: 'Combinations count unordered subsets and appear across genetics, poker odds, and network graphs!',
+        };
+      }
+
+      const n = 5 + (s % 4);
+      const ans = (n * (n - 1) * (n - 2)) / 6;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [n * (n - 1), ans + n, Math.max(4, ans - 4)]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Subset Selection',
+        prompt: `How many distinct 3-member committees can be formed from ${n} people?`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `C(${n}, 3) = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `Compute (${n} × ${n - 1} × ${n - 2}) ÷ 3! (which is ÷ 6).`,
+        funFact: 'Pascal’s Triangle lists every binomial coefficient C(n, k) row by row!',
+      };
+    }
+
+    if (variant === 4) {
+      // 2x2 Matrix Determinant: det [[a, b], [c, d]] = ad - bc
+      const a = 3 + (s % 5);
+      const d = 2 + ((s >> 1) % 5);
+      const b = 1 + ((s >> 2) % 4);
+      const c = 2 + ((s >> 3) % 4);
+      const ans = a * d - b * c;
+      const wrongPlus = a * d + b * c;
+      const wrongCross = a * b - c * d;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [wrongPlus, wrongCross, ans + 3]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Matrix Determinant',
+        prompt: 'Compute the determinant of this 2×2 linear transformation matrix:',
+        visualAid: {
+          kind: 'equation',
+          equationText: `det [[${a}, ${b}], [${c}, ${d}]] = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `Multiply main diagonal (${a} × ${d}) and subtract the anti-diagonal (${b} × ${c}).`,
+        funFact: 'A nonzero matrix determinant means a linear system has a unique solution and an invertible transformation!',
+      };
+    }
+
+    if (variant === 5) {
+      // Modular Arithmetic: (a * b + c) mod m
+      const m = [7, 9, 11, 13][s % 4];
+      const a = 5 + ((s >> 1) % 7);
+      const b = 4 + ((s >> 2) % 6);
+      const c = 1 + ((s >> 3) % 5);
+      const total = a * b + c;
+      const ans = total % m;
+      const d1 = (ans + 2) % m;
+      const d2 = (ans + 3) % m;
+      const d3 = (ans + m - 1) % m;
+      const { choices, correctIndex } = makeChoices(
+        { label: String(ans) },
+        buildNumericDistractors(ans, [d1, d2, d3]),
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Modular Arithmetic',
+        prompt: `Find the remainder modulo ${m} of this expression:`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `(${a} × ${b} + ${c}) mod ${m} = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `First calculate ${a} × ${b} + ${c} = ${total}, then divide by ${m} to keep the remainder.`,
+        funFact: 'Modular arithmetic underpins RSA encryption, TLS certificates, and hash tables!',
+      };
+    }
+
+    if (variant === 6) {
+      // Compound interest over 2 periods
+      const principal = 200 * (1 + (s % 3)); // 200, 400, 600
+      const rate = [10, 20, 50][(s >> 1) % 3];
+      const factor = 1 + rate / 100;
+      const ans = Math.round(principal * factor * factor);
+      const simpleInterestTotal = Math.round(principal * (1 + (2 * rate) / 100));
+      const onePeriod = Math.round(principal * factor);
+      const { choices, correctIndex } = makeChoices(
+        { label: `$${ans}` },
+        [
+          { label: `$${simpleInterestTotal}` },
+          { label: `$${onePeriod}` },
+        ],
+        seed
+      );
+      return {
+        id,
+        targetTileX: tileX,
+        targetTileY: tileY,
+        isBonusChest,
+        category: 'math',
+        title: 'Compound Growth',
+        prompt: `An asset worth $${principal} grows by ${rate}% per year, compounded annually for 2 years. Final value?`,
+        visualAid: {
+          kind: 'equation',
+          equationText: `$${principal} × (1.${rate})² = ?`,
+        },
+        choices,
+        correctIndex,
+        hint: `Year 1 gives $${onePeriod}; apply another +${rate}% on $${onePeriod} (not simple interest!).`,
+        funFact: 'Compounding creates exponential curvature because each period earns returns on prior gains!',
+      };
+    }
+
+    // Variant 7: Infinite Geometric Series S = a / (1 - r)
+    const useHalf = s % 2 === 0;
+    const first = useHalf ? 6 + ((s >> 1) % 6) * 2 : [6, 12, 18, 24][(s >> 1) % 4];
+    const ans = useHalf ? first * 2 : (first * 3) / 2;
+    const ratioStr = useHalf ? '1/2' : '1/3';
+    const partialGuess = useHalf ? first + first / 2 : first + first / 3;
+    const { choices, correctIndex } = makeChoices(
+      { label: String(ans) },
+      buildNumericDistractors(ans, [partialGuess, ans + 4, Math.max(4, ans - 3)]),
+      seed
+    );
+    return {
+      id,
+      targetTileX: tileX,
+      targetTileY: tileY,
+      isBonusChest,
+      category: 'math',
+      title: 'Infinite Geometric Series',
+      prompt: `Find the converging sum of the infinite series with first term a = ${first} and ratio r = ${ratioStr}:`,
+      visualAid: {
+        kind: 'equation',
+        equationText: `${first} + ${useHalf ? first / 2 : first / 3} + ... (r = ${ratioStr})`,
+      },
+      choices,
+      correctIndex,
+      hint: `Use S = a ÷ (1 − r) with a = ${first} and 1 − r = ${useHalf ? '1/2' : '2/3'}.`,
+      funFact: 'When |r| < 1, infinitely many shrinking terms still converge to an exact finite sum!',
+    };
+  }
 
   if (ageTier === 'sprout') {
     const bump = Math.min(2, Math.floor(levelBoost / 2));
@@ -1160,6 +1465,33 @@ const MASTER_WORDS: WordQuestionEntry[] = [
   { title: 'Root ASTR-', prompt: 'In astronomy, asterisk, and astronaut, what does "ASTR-" mean?', answer: 'Star', wrong: ['Cloud', 'River'], hint: 'Look at the little star symbol (*) called an asterisk!', fact: 'Ancient navigators mapped constellations to steer ships across open seas!' },
 ];
 
+const ADULT_WORDS: WordQuestionEntry[] = [
+  { title: 'Logical Fallacy', prompt: 'Distorting an opponent’s argument into an easier caricature to attack is a...', answer: 'Straw man fallacy', wrong: ['Socratic irony', 'Modus ponens'], hint: 'Think of knocking down a dummy made of straw instead of the real argument!', fact: 'Spotting straw man arguments helps keep debates grounded in what was actually claimed!' },
+  { title: 'GRE Vocabulary', prompt: 'Something fleeting that lasts only a brief moment is described as...', answer: 'Ephemeral', wrong: ['Ubiquitous', 'Perennial'], hint: 'Mayflies and twilight rainbows are classic examples—short-lived!', fact: 'Ephemeral derives from Greek "ephemeros", meaning lasting only a day!' },
+  { title: 'Cognitive Bias', prompt: 'Continuing a failing project solely because of past time or money already spent is the...', answer: 'Sunk cost fallacy', wrong: ['Halo effect', 'Dunning-Kruger effect'], hint: 'Rational decisions weigh future costs and benefits, not unrecoverable past spend!', fact: 'Behavioral economists show framing unrecoverable losses separately reduces sunk cost traps!' },
+  { title: 'Rhetorical Device', prompt: 'Reversing grammatical structure across two clauses ("Ask not what your country...") is...', answer: 'Chiasmus', wrong: ['Oxymoron', 'Euphemism'], hint: 'Named after the Greek letter Chi (X) because the concepts cross over in AB:BA order!', fact: 'Chiasmus creates memorable symmetry in speeches, essays, and aphorisms!' },
+  { title: 'Precision Lexicon', prompt: 'A speech or writing style that uses very few words yet packs clear meaning is...', answer: 'Laconic', wrong: ['Verbose', 'Loquacious'], hint: 'Named after Sparta’s region (Laconia), famous for ultra-brief replies!', fact: 'When warned "If I invade, I will raze your city," Spartans famously sent back one word: "If."' },
+  { title: 'Causal Reasoning', prompt: 'Assuming Event A caused Event B merely because A happened before B commits...', answer: 'Post hoc fallacy', wrong: ['Circular tautology', 'Ad populum'], hint: 'Short for Latin "post hoc ergo propter hoc" ("after this, therefore because of this")!', fact: 'Establishing causality requires ruling out coincidence and confounding variables!' },
+  { title: 'Academic Nuance', prompt: 'Intentionally using vague or ambiguous language to avoid committing to a stance is...', answer: 'Equivocation', wrong: ['Exhortation', 'Elucidation'], hint: 'Notice the root "equi-" (equal) + "voc-" (voice)—leaning two ways at once!', fact: 'Clear technical writing avoids equivocation by defining key terms consistently!' },
+  { title: 'GRE Precision', prompt: 'Praising someone insincerely or flattering authority purely for personal gain describes a...', answer: 'Sycophant', wrong: ['Iconoclast', 'Stoic'], hint: 'The opposite of an independent critic—excessively obsequious!', fact: 'Originally an ancient Greek legal term for an opportunistic informant!' },
+  { title: 'Rhetoric & Understatement', prompt: 'Affirming a positive point by negating its opposite ("not unremarkable") is...', answer: 'Litotes', wrong: ['Hyperbole', 'Anaphora'], hint: 'Deliberate understatement used for ironic or subtle emphasis!', fact: 'Saying "no small feat" or "not bad at all" are everyday examples of litotes!' },
+  { title: 'Scholarly Antonym', prompt: 'Which word is the sharpest antonym of CACOPHONY (harsh, jarring noise)?', answer: 'Euphony', wrong: ['Discord', 'Dissonance'], hint: 'Greek "eu-" means good/pleasant + "phon-" means sound!', fact: 'Poets balance euphony and cacophony to match sound texture to mood!' },
+  { title: 'Argument Logic', prompt: 'Framing two extremes as the only options when nuanced middle paths exist is a...', answer: 'False dilemma', wrong: ['Inductive proof', 'Steel-manning'], hint: 'Also known as black-and-white or either/or thinking!', fact: 'Steel-manning is the opposite habit—addressing the strongest version of an opposing view!' },
+  { title: 'Epistemology Root', prompt: 'In philosophy, what does EMPIRICAL evidence strictly rely upon?', answer: 'Observation & data', wrong: ['Pure intuition alone', 'Mythic authority'], hint: 'Science tests hypotheses against measurable sensory experiment!', fact: 'Rationalism and empiricism joined forces to shape the modern scientific method!' },
+  { title: 'Vocabulary Nuance', prompt: 'Present everywhere simultaneously, like smartphones or Wi-Fi signals, means...', answer: 'Ubiquitous', wrong: ['Esoteric', 'Clandestine'], hint: 'From Latin "ubique", meaning everywhere!', fact: 'Esoteric is nearly the opposite—understood by only a small specialized circle!' },
+  { title: 'Logical Relevance', prompt: 'Attacking a speaker’s personal character rather than addressing their claim is an...', answer: 'Ad hominem', wrong: ['A priori proof', 'Syllogism'], hint: 'Latin for "to the person" rather than to the argument!', fact: 'Evaluating arguments independently of their author helps reduce bias in peer review!' },
+  { title: 'Cognitive Bias II', prompt: 'Favoring evidence that reinforces existing beliefs while discounting counterevidence is...', answer: 'Confirmation bias', wrong: ['Availability heuristic', 'Regression fallacy'], hint: 'People naturally seek confirmation over falsification unless trained to test!', fact: 'Pre-registering research hypotheses helps scientists curb confirmation bias!' },
+  { title: 'Latin Distinction', prompt: 'In academic writing, when should you write "e.g." rather than "i.e."?', answer: 'To give examples', wrong: ['To mean "in other words"', 'To cite an ending page'], hint: 'E.g. = exempli gratia ("for sake of example"); i.e. = id est ("that is")!', fact: 'A quick mnemonic: "e.g." sounds like "example given", while "i.e." means "in essence"!' },
+  { title: 'GRE Word Study', prompt: 'Reforming or stubbornly refusing to change one’s mind despite evidence is...', answer: 'Intransigent', wrong: ['Amenable', 'Pliable'], hint: 'Think of unwilling to compromise or meet halfway!', fact: 'Root "transigere" means to come to an agreement; "in-" negates it!' },
+  { title: 'Etymology Precision', prompt: 'What does the prefix "PAN-" signify in panacea, pandemic, and panorama?', answer: 'All or every', wrong: ['Half or partial', 'Hidden beneath'], hint: 'A panorama reveals the entire surrounding view!', fact: 'Panacea literally comes from Greek roots meaning a cure for all ills!' },
+  { title: 'Rhetorical Structure', prompt: 'Repeating the exact same opening phrase across consecutive clauses ("We shall fight...") is...', answer: 'Anaphora', wrong: ['Metonymy', 'Zeugma'], hint: 'Anaphora builds cadence and momentum at the start of successive sentences!', fact: 'Winston Churchill and Dr. Martin Luther King Jr. famously used anaphora for rhythmic impact!' },
+  { title: 'Semantic Precision', prompt: 'Using "enervate" accurately means to...', answer: 'Weaken or drain energy', wrong: ['Electrify or excite', 'Preserve indefinitely'], hint: 'Watch out! Despite looking like "energy", it means taking strength AWAY!', fact: 'Latin "ex-" (out of) + "nervus" (sinew/strength) explains why enervate means to sap vigor!' },
+  { title: 'Deductive Form', prompt: '"All A are B; X is A; therefore X is B" illustrates a classic...', answer: 'Deductive syllogism', wrong: ['Anecdotal leap', 'Equivocation'], hint: 'Aristotle formalized this three-part logical inference structure!', fact: 'In valid deduction, true premises strictly guarantee a true conclusion!' },
+  { title: 'Precision Usage', prompt: 'Choose the grammatically accurate sentence using AFFECT vs. EFFECT:', answer: 'Sleep affects focus', wrong: ['Sleep effects focus', 'Focus has an affect'], hint: 'AFFECT is usually the Action verb; EFFECT is usually the End result noun!', fact: 'A helpful exception: "to effect change" formally means to bring change about!' },
+  { title: 'Statistical Literacy', prompt: 'Misinterpreting an unlikely streak of independent coin flips as "due" to balance out is...', answer: 'Gambler’s fallacy', wrong: ['Base-rate mastery', 'Bayes’ update'], hint: 'Coins have no memory—each fair flip stays 50/50!', fact: 'Independent random events never owe compensation for earlier streaks!' },
+  { title: 'Literary Tone', prompt: 'A biting, cynical disbelief in human sincerity or noble motives is called...', answer: 'Sardonicism', wrong: ['Ebullience', 'Panegyric'], hint: 'Closely allied with grim, mocking irony—not glowing praise (panegyric)!', fact: 'Ancient Greeks linked "sardonic" to a bitter Sardinian herb!' },
+];
+
 function buildWordPuzzle(
   id: string,
   tileX: number,
@@ -1221,7 +1553,12 @@ function buildWordPuzzle(
     };
   }
 
-  const pool = ageTier === 'explorer' ? EXPLORER_WORDS : MASTER_WORDS;
+  const pool =
+    ageTier === 'explorer'
+      ? EXPLORER_WORDS
+      : ageTier === 'master'
+        ? MASTER_WORDS
+        : ADULT_WORDS;
   const item = pool[idxSeed % pool.length];
   const { choices, correctIndex } = makeChoices(
     { label: item.answer },
@@ -1341,6 +1678,32 @@ const SCIENCE_BANK: Record<
     { title: 'Food Pyramid Energy', prompt: 'Why are there far more blades of meadow grass than foxes or owls in a valley?', answer: 'Energy drops up each level', wrong: ['Foxes dislike sunlight', 'Grass eats carnivores'], hint: 'Only ~10% of energy passes cleanly to each higher consumer level!', fact: 'Producers like plants and algae capture sunlight to support the entire food web!' },
     { title: 'Air Pressure & Wind', prompt: 'What primarily causes forest breezes and global winds to blow across Earth?', answer: 'Uneven solar heating of air', wrong: ['Ocean whales swimming', 'Trees waving branches'], hint: 'Warm air rises (low pressure) and cooler air rushes in to fill the space!', fact: 'Coastal sea breezes flip direction cleanly between warm afternoons and cool nights!' },
   ],
+  adult: [
+    { title: 'Thermodynamics II', prompt: 'The Second Law of Thermodynamics states that in an isolated system, total entropy...', answer: 'Never decreases', wrong: ['Always drops to zero', 'Remains strictly constant'], hint: 'Heat flows spontaneously from hot to cold, increasing disorder over time.', fact: 'Boltzmann’s equation S = k ln W ties thermodynamic entropy to microscopic state counts!' },
+    { title: 'Quantum Limits', prompt: 'Heisenberg’s Uncertainty Principle places a fundamental limit on simultaneously knowing a particle’s...', answer: 'Position & momentum', wrong: ['Mass & electric charge', 'Spin sign & baryon number'], hint: 'Think of Δx · Δp ≥ ħ / 2—not instrument flaws, but wave-packet duality!', fact: 'Tightly localizing a wave packet automatically widens its spread of spatial wavelengths!' },
+    { title: 'Algorithm Complexity', prompt: 'What is the worst-case time complexity of Binary Search on a sorted array of n items?', answer: 'O(log n)', wrong: ['O(n²)', 'O(n log n)'], hint: 'Each comparison halves the remaining search space cleanly!', fact: 'Halving lets binary search locate 1 item among 1 billion sorted entries in ~30 steps!' },
+    { title: 'Gene Editing Tech', prompt: 'In CRISPR-Cas9 gene editing, what directs the Cas9 enzyme to cut a specific DNA locus?', answer: 'A guide RNA sequence', wrong: ['A magnetic lipid bead', 'Random viral capsid spikes'], hint: 'Base-pairing complementarity guides Cas9 cleanly to its target!', fact: 'CRISPR evolved naturally as an adaptive bacterial immune defense against phages!' },
+    { title: 'Game Theory', prompt: 'A state where no player can gain by unilaterally changing their own strategy is a...', answer: 'Nash equilibrium', wrong: ['Pareto frontier', 'Zero-sum minimax'], hint: 'Named after mathematician John Nash—mutual best responses!', fact: 'In the Prisoner’s Dilemma, the Nash equilibrium can still yield worse mutual outcomes than cooperation!' },
+    { title: 'Information Theory', prompt: 'Claude Shannon defined entropy as a measure of a message’s average...', answer: 'Information unpredictability', wrong: ['Physical cable resistance', 'Clock frequency drift'], hint: 'Higher surprise = more bits needed to encode outcomes cleanly!', fact: 'Lossless compression algorithms like ZIP approach Shannon’s entropy bound!' },
+    { title: 'Public-Key Crypto', prompt: 'In asymmetric cryptography, encrypting a message specifically so ONLY Bob can read it uses...', answer: 'Bob’s public key', wrong: ['Alice’s private key', 'Bob’s private key'], hint: 'Anyone can lock a padlock with Bob’s public key; only Bob’s private key unlocks it!', fact: 'Signing works in reverse—using your private key so anyone with your public key can verify authenticity!' },
+    { title: 'Cell Energetics', prompt: 'Inside mitochondria, ATP synthase spins to make ATP powered directly by a...', answer: 'Proton H⁺ gradient', wrong: ['Sodium-potassium spike', 'Direct DNA hydrolysis'], hint: 'Chemiosmosis harvests protons pumped across the inner membrane!', fact: 'Your body recycles roughly its own weight in ATP molecules every single day!' },
+    { title: 'Cosmology Redshift', prompt: 'Astronomers infer distant galaxies are receding faster the farther away they are due to...', answer: 'Cosmological redshift', wrong: ['Compton scattering dust', 'Solar wind drag'], hint: 'Expanding space stretches emitted photon wavelengths toward red!', fact: 'Edwin Hubble’s 1929 observations provided landmark evidence for an expanding universe!' },
+    { title: 'Molecular Biology', prompt: 'According to biology’s Central Dogma, genetic information typically flows...', answer: 'DNA → mRNA → Protein', wrong: ['Protein → RNA → DNA', 'Lipid → DNA → Ribosome'], hint: 'Transcription copies DNA to mRNA, then ribosomes translate mRNA into polypeptides!', fact: 'Retroviruses use reverse transcriptase to convert RNA back into DNA!' },
+    { title: 'Bayes’ Theorem', prompt: 'Bayes’ theorem mathematically updates the probability of a hypothesis using...', answer: 'Prior odds & new evidence', wrong: ['Mean without variance', 'Arbitrary null p-values'], hint: 'Posterior probability combines prior likelihood with observed evidence ratios!', fact: 'Bayesian inference powers medical diagnostics, spam filters, and autonomous sensor fusion!' },
+    { title: 'Fluid Dynamics', prompt: 'Bernoulli’s principle explains why faster-moving inviscid fluid exerts...', answer: 'Lower static pressure', wrong: ['Higher static pressure', 'Zero kinetic energy'], hint: 'Energy conservation along a streamline trades pressure head for speed!', fact: 'Venturi carburetors and pressure-drop flow meters leverage Bernoulli’s trade-off cleanly!' },
+    { title: 'Signal Processing', prompt: 'Decomposing a complex time-domain waveform into its constituent frequencies uses a...', answer: 'Fourier transform', wrong: ['Markov chain', 'Monte Carlo walk'], hint: 'Named after Joseph Fourier—turns time signals into frequency spectra!', fact: 'Every MP3 file, MRI scan, and Wi-Fi orthogonal subcarrier relies on Fast Fourier Transforms (FFT)!' },
+    { title: 'Macroeconomics', prompt: 'Choosing Project A means forgoing the next-best alternative B. That forgone value is...', answer: 'Opportunity cost', wrong: ['Marginal utility', 'Deadweight tariff'], hint: 'Every resource allocation carries the hidden cost of its best unchosen path!', fact: 'Evaluating opportunity cost prevents comparing decisions solely against doing nothing!' },
+    { title: 'Relativistic Physics', prompt: 'As an object accelerates close to light speed relative to an observer, its clock appears to...', answer: 'Run slower (dilate)', wrong: ['Run twice as fast', 'Reverse entropy'], hint: 'GPS satellites must correct both special and general relativistic time shifts daily!', fact: 'Without relativistic corrections, GPS positioning would drift by kilometers each day!' },
+    { title: 'Machine Learning', prompt: 'When a model memorizes training noise and fails badly on unseen test data, it suffers from...', answer: 'Overfitting', wrong: ['Under-biasing', 'Gradient clipping'], hint: 'High variance fits random noise instead of generalizable patterns!', fact: 'Regularization, dropout, and cross-validation combat overfitting in modern neural nets!' },
+    { title: 'Quantum Photons', prompt: 'Einstein explained the photoelectric effect by proving light delivers energy in discrete...', answer: 'Quanta (photons)', wrong: ['Continuous ether waves', 'Magnetic monopoles'], hint: 'Below a threshold frequency, even intense red light cannot eject electrons!', fact: 'This 1905 discovery earned Albert Einstein the 1921 Nobel Prize in Physics!' },
+    { title: 'Neuroscience', prompt: 'Synapses strengthening through repeated firing ("neurons that fire together, wire together") is...', answer: 'Long-term potentiation', wrong: ['Myelin degradation', 'Refractory inhibition'], hint: 'LTP is a cellular mechanism behind learning and memory consolidation!', fact: 'Spaced repetition triggers stronger synaptic remodeling than single-night cramming!' },
+    { title: 'Geophysics', prompt: 'Why do Earth’s strongest earthquakes and deep ocean trenches cluster along subduction zones?', answer: 'Dense oceanic plates sink', wrong: ['Tidal moons crack bedrock', 'Mantle freezes inward'], hint: 'One tectonic plate plunges beneath a lighter continental or oceanic plate!', fact: 'The Pacific Ring of Fire accounts for roughly 80% of the world’s largest earthquakes!' },
+    { title: 'Epigenetics', prompt: 'How do cells with identical DNA differentiate stably into liver, skin, or neuron cells?', answer: 'Heritable gene regulation', wrong: ['Deleting unused genes', 'Mutating coding exons'], hint: 'Chemical tags (methylation, histones) switch genes on or off without rewriting DNA!', fact: 'Epigenetic marks dynamically tune gene expression across tissues and lifespans!' },
+    { title: 'Microeconomics', prompt: 'When marginal cost equals marginal revenue (MC = MR), a competitive firm achieves...', answer: 'Profit maximization', wrong: ['Zero fixed overhead', 'Maximum unit volume'], hint: 'Producing past MC > MR loses money on each extra unit!', fact: 'Economists think "at the margin"—comparing the next single unit’s extra gain vs. cost!' },
+    { title: 'Atmospheric Physics', prompt: 'What deflects large-scale hurricanes counterclockwise in the Northern Hemisphere?', answer: 'Coriolis effect', wrong: ['Solar wind pressure', 'Geothermal vents'], hint: 'Caused by Earth rotating faster near the equator than toward the poles!', fact: 'Hurricanes rarely form within 5° of the equator because the Coriolis force nears zero there!' },
+    { title: 'Superconductors', prompt: 'Expelling magnetic field lines from inside a cooled superconductor is known as the...', answer: 'Meissner effect', wrong: ['Doppler shift', 'Rayleigh scattering'], hint: 'It enables stable magnetic levitation above a superconducting disc!', fact: 'Zero electrical resistance plus Meissner flux expulsion powers MRI magnets and maglev prototypes!' },
+    { title: 'Computational Complexity', prompt: 'Problems verifiable quickly in polynomial time but not known to be quickly solvable belong to...', answer: 'Class NP', wrong: ['O(1) constant class', 'Halting decidable'], hint: 'Think Sudoku: hard to solve from scratch, effortless to check once filled!', fact: 'Whether P = NP remains one of mathematics’ unsolved $1 million Millennium Prize problems!' },
+  ],
 };
 
 function buildScienceOrPatternPuzzle(
@@ -1412,7 +1775,7 @@ function buildScienceOrPatternPuzzle(
       prompt:
         ageTier === 'sprout'
           ? 'What shape comes next in the line?'
-          : ageTier === 'master'
+          : ageTier === 'master' || ageTier === 'adult'
             ? 'Decode the multi-rune cycle to predict the missing symbol:'
             : 'Which shape & color completes the glowing pattern?',
       visualAid: {

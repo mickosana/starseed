@@ -5,7 +5,7 @@ export type GameScreen =
   | 'LEVEL_COMPLETE'
   | 'GAME_OVER';
 
-export type AgeTier = 'sprout' | 'explorer' | 'master';
+export type AgeTier = 'sprout' | 'explorer' | 'master' | 'adult';
 export type LearningTrack = 'mixed' | 'math' | 'words' | 'science';
 export type ScenarioKind = 'forest' | 'city';
 export type WeatherKind = 'clear' | 'misty' | 'rainy';
@@ -99,6 +99,7 @@ export interface DifficultyProfile {
   vocabularyLevel: string;
   summary: string;
   speechRate: number;
+  wrongAnswerPenalty: number;
 }
 
 export interface GatePuzzle {

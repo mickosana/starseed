@@ -55,6 +55,7 @@ export interface Forest3DHandle {
   triggerGrab: () => void;
   setTouchSteer: (x: number, y: number) => void;
   resolvePuzzle: (puzzle: GatePuzzle, firstTry: boolean, solveSeconds?: number) => void;
+  penalizeScore: (points: number) => void;
   stepBackFromGate: () => void;
 }
 
@@ -392,6 +393,13 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
             );
           }, 1450);
         }
+      },
+      penalizeScore: (points: number) => {
+        const sim = simRef.current;
+        if (points <= 0 || sim.finished) return;
+        sim.score = Math.max(0, sim.score - points);
+        sim.actionBanner = `WRONG! -${points} PTS`;
+        sim.actionBannerTimer = 1.25;
       },
       stepBackFromGate: () => {
         const sim = simRef.current;

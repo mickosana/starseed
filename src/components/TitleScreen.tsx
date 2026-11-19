@@ -43,6 +43,7 @@ const AGE_OPTIONS: Array<{ id: AgeTier; label: string; sub: string }> = [
   { id: 'sprout', label: 'Sprout', sub: 'Ages 4–6' },
   { id: 'explorer', label: 'Explorer', sub: 'Ages 7–9' },
   { id: 'master', label: 'Master', sub: 'Ages 10+' },
+  { id: 'adult', label: 'Adult', sub: '18+ · Pro' },
 ];
 
 const TRACK_OPTIONS: Array<{ id: LearningTrack; label: string }> = [
@@ -74,7 +75,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   // TV remote D-pad row/col state:
-  // Row 0 = Age Tier (0..2)
+  // Row 0 = Age Tier (0..3)
   // Row 1 = Track (0..3)
   // Row 2 = World Scenario (0=Woodland Forest, 1=Metro City)
   // Row 3 = Play Mode (0=TV/Joystick, 1=Camera AI)
@@ -247,8 +248,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   }, [isConstrainedTv]);
 
   const getMaxCol = (row: number) => {
-    if (row === 0) return 2;
-    if (row === 1) return 3;
+    if (row === 0) return AGE_OPTIONS.length - 1;
+    if (row === 1) return TRACK_OPTIONS.length - 1;
     if (row === 2 || row === 3) return 1;
     return 4;
   };

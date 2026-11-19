@@ -445,9 +445,11 @@ async function startServer() {
 
   app.post('/api/puzzles', async (req: Request, res: Response) => {
     try {
-      const ageTier =
-        req.body?.ageTier === 'sprout' || req.body?.ageTier === 'master'
-          ? (req.body.ageTier as 'sprout' | 'master')
+      const ageTier: 'sprout' | 'explorer' | 'master' | 'adult' =
+        req.body?.ageTier === 'sprout' ||
+        req.body?.ageTier === 'master' ||
+        req.body?.ageTier === 'adult'
+          ? req.body.ageTier
           : 'explorer';
       const track =
         req.body?.track === 'math' ||
@@ -488,7 +490,9 @@ async function startServer() {
           ? 'Ages 4-6 (very short playful words, single-digit adding/taking away up to 12, simple animal/plant/sky nature facts, 1-2 word answer choices).'
           : ageTier === 'explorer'
             ? 'Ages 7-9 (grade 2-4 vocabulary, compound words/antonyms/prefixes, multiplication/division/missing addends, solar system/habitats/states of matter, concise choices).'
-            : 'Ages 10+ (academic Greek/Latin roots, order of operations, fractions/percentages, perimeter/area, physics/biology/earth science, distinct concise choices).';
+            : ageTier === 'master'
+              ? 'Ages 10+ (academic Greek/Latin roots, order of operations, fractions/percentages, perimeter/area, physics/biology/earth science, distinct concise choices).'
+              : 'Adults 18+ / Pro Challenge (university & career topics: calculus derivatives/integrals, linear algebra determinants, logarithms, combinatorics & probability, Big-O algorithms, quantum physics, thermodynamics, molecular biology/CRISPR, macroeconomics/game theory, formal logical fallacies, rhetoric & GRE vocabulary; use subtle, plausible distractors).';
 
       const trackSpec =
         track === 'mixed'
@@ -500,14 +504,19 @@ async function startServer() {
           ? `\nDo NOT repeat or closely paraphrase any of these already-seen questions:\n- ${avoidPrompts.join('\n- ')}`
           : '';
 
+      const audienceTone =
+        ageTier === 'adult'
+          ? 'challenging, intellectually stimulating trivia & problem-solving questions for adults'
+          : 'unique, kid-friendly woodland-adventure trivia & puzzle questions';
+
       const userPrompt =
-        `Generate ${count} unique, kid-friendly woodland-adventure trivia & puzzle questions for Level ${levelNumber} of "Starseed Valley".\n` +
+        `Generate ${count} ${audienceTone} for Level ${levelNumber} of "Starseed Valley".\n` +
         `Difficulty tier: ${ageTier} — ${tierSpec}\n` +
         `Subject track: ${trackSpec}\n` +
         `Rules:\n` +
-        `- Keep prompts crisp (under 110 characters) and choices concise (1 to 4 words each).\n` +
-        `- Never use trick wording. Every correctAnswer must be unambiguously right, and both wrongAnswers must be clearly distinct from correctAnswer and from each other.\n` +
-        `- Set equationText to a short equation like "7 × 4 = ?" only when helpful for math, otherwise empty string "".` +
+        `- Keep prompts crisp (under 115 characters) and choices concise (1 to 4 words each).\n` +
+        `- Never use trick wording. Every correctAnswer must be unambiguously right, and both wrongAnswers must be plausible yet clearly distinct from correctAnswer and from each other.\n` +
+        `- Set equationText to a short equation like "d/dx (3x² + 5x) at x=2" or "7 × 4 = ?" when helpful for math, otherwise empty string "".` +
         avoidBlock;
 
       const response = await ai.models.generateContent({
@@ -515,7 +524,9 @@ async function startServer() {
         contents: userPrompt,
         config: {
           systemInstruction:
-            'You are an educational children game designer creating fresh, accurate, joyful multiple-choice puzzles.',
+            ageTier === 'adult'
+              ? 'You are a university trivia and STEM puzzle author creating sharp, rigorous, engaging multiple-choice questions for adults.'
+              : 'You are an educational children game designer creating fresh, accurate, joyful multiple-choice puzzles.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {

@@ -71,7 +71,10 @@ function loadPrefs(): UserPrefs {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserPrefs>;
       const validAge =
-        parsed.ageTier === 'sprout' || parsed.ageTier === 'explorer' || parsed.ageTier === 'master'
+        parsed.ageTier === 'sprout' ||
+        parsed.ageTier === 'explorer' ||
+        parsed.ageTier === 'master' ||
+        parsed.ageTier === 'adult'
           ? parsed.ageTier
           : 'explorer';
       const validTrack =
@@ -626,6 +629,7 @@ export default function App() {
               puzzle={activePuzzle}
               voiceEnabled={voiceEnabled}
               onSolved={handlePuzzleSolved}
+              onWrongAnswer={(penaltyPoints) => forestRef.current?.penalizeScore(penaltyPoints)}
               onCancel={() => {
                 setActivePuzzle(null);
                 forestRef.current?.stepBackFromGate();

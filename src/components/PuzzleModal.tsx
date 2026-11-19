@@ -30,6 +30,7 @@ interface PuzzleModalProps {
   puzzle: GatePuzzle;
   voiceEnabled: boolean;
   onSolved: (firstTry: boolean, solveSeconds: number) => void;
+  onWrongAnswer?: (penaltyPoints: number) => void;
   onCancel: () => void;
 }
 
@@ -41,6 +42,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   puzzle,
   voiceEnabled,
   onSolved,
+  onWrongAnswer,
   onCancel,
 }) => {
   const recognitionRef = useRef<SpeechRecognitionHandle | null>(null);
@@ -49,6 +51,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   const [focusSlot, setFocusSlot] = useState<FocusSlot>(voiceEnabled || micSupported ? -1 : 0);
   const [showHint, setShowHint] = useState<boolean>(false);
   const [wrongAttemptIndices, setWrongAttemptIndices] = useState<number[]>([]);
+  const [totalPenaltyPaid, setTotalPenaltyPaid] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [solved, setSolved] = useState<boolean>(false);
   const [solveSummary, setSolveSummary] = useState<{ seconds: number; speedBonus: number } | null>(null);
@@ -59,9 +62,11 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   const [heardText, setHeardText] = useState<string>('');
   const [voiceFeedback, setVoiceFeedback] = useState<string>('');
 
-  const speechRate = puzzle.difficultyTier
-    ? DIFFICULTY_PROFILES[puzzle.difficultyTier].speechRate
-    : 0.94;
+  const tierProfile = puzzle.difficultyTier
+    ? DIFFICULTY_PROFILES[puzzle.difficultyTier]
+    : DIFFICULTY_PROFILES.explorer;
+  const speechRate = tierProfile.speechRate;
+  const wrongAnswerPenalty = tierProfile.wrongAnswerPenalty;
 
   const readPromptAloud = useCallback(() => {
     soundEngine.unlock();
@@ -128,18 +133,23 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         }, voiceEnabled ? 1900 : 1150);
       } else {
         soundEngine.playTryAgain();
-        if (!wrongAttemptIndices.includes(idx)) {
+        const isFirstTimeWrongIdx = !wrongAttemptIndices.includes(idx);
+        if (isFirstTimeWrongIdx) {
           setWrongAttemptIndices((prev) => [...prev, idx]);
+          setTotalPenaltyPaid((prev) => prev + wrongAnswerPenalty);
+          onWrongAnswer?.(wrongAnswerPenalty);
         }
         setShowHint(true);
-        const retryMsg = 'Good try! Listen to the hint and try another answer.';
+        const retryMsg = `Wrong answer (-${wrongAnswerPenalty} pts)! Check the hint and try another choice.`;
         setStatusMessage(retryMsg);
         if (voiceEnabled) {
-          speakText(`Good try! Hint: ${puzzle.hint}`, { rate: speechRate });
+          speakText(`Not quite! Minus ${wrongAnswerPenalty} points. Hint: ${puzzle.hint}`, {
+            rate: speechRate,
+          });
         }
       }
     },
-    [solved, puzzle, voiceEnabled, speechRate, onSolved, wrongAttemptIndices]
+    [solved, puzzle, voiceEnabled, speechRate, onSolved, onWrongAnswer, wrongAnswerPenalty, wrongAttemptIndices]
   );
 
   const handleToggleMic = useCallback(() => {
@@ -391,6 +401,10 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
                 <span className="text-amber-800 font-bold">{puzzle.difficultyBadge}</span>
               </>
             )}
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-mono-num text-xs sm:text-sm font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">
+              Wrong: -{wrongAnswerPenalty} pts
+            </span>
           </div>
 
           <button
@@ -626,7 +640,18 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         )}
 
         {showHint && !solved && (
-          <div className="mt-3 rounded-2xl bg-sky-50 border border-sky-200 p-3.5 text-sm sm:text-base text-sky-950 font-semibold">
+          <div
+            className={`mt-3 rounded-2xl border p-3.5 text-sm sm:text-base font-semibold ${
+              totalPenaltyPaid > 0
+                ? 'bg-rose-50 border-rose-200 text-rose-950'
+                : 'bg-sky-50 border-sky-200 text-sky-950'
+            }`}
+          >
+            {totalPenaltyPaid > 0 && (
+              <div className="font-mono-num text-xs font-extrabold text-rose-700 mb-1">
+                Penalty applied: -{totalPenaltyPaid} pts
+              </div>
+            )}
             {statusMessage ? `${statusMessage} — ` : ''}
             {puzzle.hint}
           </div>
