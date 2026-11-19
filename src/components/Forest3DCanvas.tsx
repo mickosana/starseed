@@ -44,11 +44,17 @@ export interface ForestHudSnapshot {
   weather: WeatherKind;
 }
 
+export interface LevelSpeedSummary {
+  clearSeconds: number;
+  stageSpeedBonus: number;
+  puzzleSpeedBonus: number;
+}
+
 export interface Forest3DHandle {
   triggerJump: () => void;
   triggerGrab: () => void;
   setTouchSteer: (x: number, y: number) => void;
-  resolvePuzzle: (puzzle: GatePuzzle, firstTry: boolean) => void;
+  resolvePuzzle: (puzzle: GatePuzzle, firstTry: boolean, solveSeconds?: number) => void;
   stepBackFromGate: () => void;
 }
 
@@ -68,7 +74,8 @@ interface Forest3DCanvasProps {
     starsEarned: number,
     berriesCollected: number,
     berriesTotal: number,
-    critter: CritterInfo
+    critter: CritterInfo,
+    speedSummary: LevelSpeedSummary
   ) => void;
   onGameOver: (finalScore: number) => void;
   onRequestPause: () => void;
@@ -241,6 +248,11 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       shakeTimer: 0,
       squashY: 1,
       finished: false,
+      activeRunSeconds: 0,
+      puzzleSpeedBonusTotal: 0,
+      celebrationActive: false,
+      celebrationElapsed: 0,
+      celebrationBurstStep: 0,
       // Inputs
       keyLeft: false,
       keyRight: false,
@@ -322,10 +334,12 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         simRef.current.touchSteerX = x;
         simRef.current.touchSteerY = y;
       },
-      resolvePuzzle: (puzzle: GatePuzzle, firstTry: boolean) => {
+      resolvePuzzle: (puzzle: GatePuzzle, firstTry: boolean, solveSeconds = 10) => {
         const sim = simRef.current;
-        const bonus = firstTry ? 200 : 120;
-        sim.score += bonus;
+        const baseBonus = firstTry ? 200 : 120;
+        const speedBonus = Math.max(0, Math.min(150, Math.round((16 - solveSeconds) * 12.5)));
+        sim.score += baseBonus + speedBonus;
+        sim.puzzleSpeedBonusTotal += speedBonus;
         soundEngine.playGateOpen();
 
         const matchedGate = gatesRef.current.find((g) => g.id === puzzle.id);
@@ -335,16 +349,37 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
 
         const isEndGate = matchedGate ? matchedGate.isEnd : puzzle.id.startsWith('end-');
         if (!isEndGate) {
-          sim.actionBanner = `Star Gate +${bonus}!`;
+          sim.actionBanner =
+            speedBonus > 0
+              ? `Star Gate +${baseBonus} (Speed +${speedBonus}!)`
+              : `Star Gate +${baseBonus}!`;
           sim.actionBannerTimer = 1.6;
         } else {
+          const parSeconds = Math.round(sim.trailLength / 4.2);
+          const stageSpeedBonus = Math.max(
+            0,
+            Math.min(350, Math.round((parSeconds - sim.activeRunSeconds) * 8))
+          );
+          sim.score += stageSpeedBonus;
           sim.finished = true;
+          sim.celebrationActive = true;
+          sim.celebrationElapsed = 0;
+          sim.celebrationBurstStep = 0;
+          sim.actionBanner =
+            stageSpeedBonus > 0
+              ? `STAGE CLEAR! Speed +${stageSpeedBonus}!`
+              : 'STAGE CLEAR!';
+          sim.actionBannerTimer = 1.6;
           soundEngine.playLevelWin();
+
           const critter = CRITTER_ROSTER[(flagsRef.current.levelNumber - 1) % CRITTER_ROSTER.length];
           const berryRatio = sim.berriesTotal > 0 ? sim.berriesCollected / sim.berriesTotal : 1;
           let starsEarned = 1;
           if (berryRatio >= 0.55 && sim.hearts >= 2) starsEarned = 2;
           if (berryRatio >= 0.85 && sim.hearts === MAX_HEARTS) starsEarned = 3;
+
+          const clearSeconds = Math.max(1, Math.round(sim.activeRunSeconds));
+          const puzzleSpeedBonus = sim.puzzleSpeedBonusTotal;
 
           setTimeout(() => {
             callbacksRef.current.onLevelComplete(
@@ -352,9 +387,10 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
               starsEarned,
               sim.berriesCollected,
               sim.berriesTotal,
-              critter
+              critter,
+              { clearSeconds, stageSpeedBonus, puzzleSpeedBonus }
             );
-          }, 900);
+          }, 1450);
         }
       },
       stepBackFromGate: () => {
@@ -1196,6 +1232,11 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         shakeTimer: 0,
         squashY: 1,
         finished: false,
+        activeRunSeconds: 0,
+        puzzleSpeedBonusTotal: 0,
+        celebrationActive: false,
+        celebrationElapsed: 0,
+        celebrationBurstStep: 0,
         queuedJump: false,
         queuedGrab: false,
         actionBanner: '',
@@ -1293,6 +1334,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           flagsRef.current.isPaused || flagsRef.current.hasActivePuzzle || sim.finished;
 
         if (!pausedOrModal) {
+          sim.activeRunSeconds += dt;
           if (sim.hitstopTimer > 0) {
             sim.hitstopTimer = Math.max(0, sim.hitstopTimer - dt);
           } else {
@@ -1581,8 +1623,27 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           if (gate.isEnd) {
             const waitingCritter = gate.group.getObjectByName('waitingCritter');
             if (waitingCritter) {
-              waitingCritter.position.y = 0.36 + Math.abs(Math.sin(now * 0.004)) * 0.25;
+              waitingCritter.position.y =
+                0.36 +
+                Math.abs(Math.sin(now * (sim.celebrationActive ? 0.013 : 0.004))) *
+                  (sim.celebrationActive ? 0.68 : 0.25);
+              if (sim.celebrationActive) {
+                waitingCritter.rotation.y = Math.sin(sim.celebrationElapsed * 7) * 0.45;
+              }
             }
+          }
+        }
+
+        // Joyful 3D firework bursts during Stage Clear celebration
+        if (sim.celebrationActive && !flagsRef.current.isPaused) {
+          sim.celebrationElapsed += dt;
+          const burstStep = Math.floor(sim.celebrationElapsed / 0.26);
+          if (burstStep > sim.celebrationBurstStep) {
+            sim.celebrationBurstStep = burstStep;
+            const fireworkColors = [0xfde047, 0xf472b6, 0x38bdf8, 0x4ade80];
+            const colorHex = fireworkColors[burstStep % fireworkColors.length];
+            const offsetSide = burstStep % 2 === 0 ? -1.9 : 1.9;
+            spawnBurst3D(sim.playerX + offsetSide, 2.2 + (burstStep % 3) * 0.7, sim.playerZ - 2.4, colorHex, 14);
           }
         }
 
@@ -1591,29 +1652,42 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
 
         // Update 3D Hero Rig transforms & running kinematics
         hero.root.position.set(sim.playerX, 0, sim.playerZ);
-        hero.bodyGroup.position.y = sim.playerY;
-        const invSq = 1 / Math.max(0.6, Math.sqrt(sim.squashY));
-        hero.bodyGroup.scale.set(invSq, sim.squashY, invSq);
-
-        // Blinking when invulnerable after bump
-        hero.bodyGroup.visible =
-          sim.invulnTimer <= 0 || Math.floor(sim.invulnTimer * 14) % 2 === 0;
-
-        // Running stride limbs
-        const strideAmp = sim.onGround ? Math.min(0.85, sim.forwardSpeed * 0.085) : 0.35;
-        hero.leftLeg.rotation.x = Math.sin(sim.runCycle) * strideAmp;
-        hero.rightLeg.rotation.x = -Math.sin(sim.runCycle) * strideAmp;
-
-        if (sim.grabTimer > 0) {
-          // Reach arms forward/upward during Magic Grab!
-          hero.leftArm.rotation.x = -1.65;
-          hero.rightArm.rotation.x = -1.65;
-          (hero.grabAura.material as THREE.MeshBasicMaterial).opacity = 0.72;
-          hero.grabAura.scale.setScalar(1 + Math.sin(now * 0.02) * 0.12);
+        if (sim.celebrationActive) {
+          hero.bodyGroup.position.y = Math.abs(Math.sin(sim.celebrationElapsed * 8)) * 0.85;
+          hero.bodyGroup.rotation.y = Math.sin(sim.celebrationElapsed * 6) * 0.48;
+          hero.bodyGroup.scale.setScalar(1);
+          hero.bodyGroup.visible = true;
+          hero.leftLeg.rotation.x = Math.sin(sim.celebrationElapsed * 12) * 0.35;
+          hero.rightLeg.rotation.x = -Math.sin(sim.celebrationElapsed * 12) * 0.35;
+          hero.leftArm.rotation.x = -2.25 + Math.sin(sim.celebrationElapsed * 14) * 0.3;
+          hero.rightArm.rotation.x = -2.25 - Math.sin(sim.celebrationElapsed * 14) * 0.3;
+          (hero.grabAura.material as THREE.MeshBasicMaterial).opacity = 0.55;
         } else {
-          hero.leftArm.rotation.x = -Math.sin(sim.runCycle) * strideAmp * 0.9;
-          hero.rightArm.rotation.x = Math.sin(sim.runCycle) * strideAmp * 0.9;
-          (hero.grabAura.material as THREE.MeshBasicMaterial).opacity = 0;
+          hero.bodyGroup.position.y = sim.playerY;
+          hero.bodyGroup.rotation.y = 0;
+          const invSq = 1 / Math.max(0.6, Math.sqrt(sim.squashY));
+          hero.bodyGroup.scale.set(invSq, sim.squashY, invSq);
+
+          // Blinking when invulnerable after bump
+          hero.bodyGroup.visible =
+            sim.invulnTimer <= 0 || Math.floor(sim.invulnTimer * 14) % 2 === 0;
+
+          // Running stride limbs
+          const strideAmp = sim.onGround ? Math.min(0.85, sim.forwardSpeed * 0.085) : 0.35;
+          hero.leftLeg.rotation.x = Math.sin(sim.runCycle) * strideAmp;
+          hero.rightLeg.rotation.x = -Math.sin(sim.runCycle) * strideAmp;
+
+          if (sim.grabTimer > 0) {
+            // Reach arms forward/upward during Magic Grab!
+            hero.leftArm.rotation.x = -1.65;
+            hero.rightArm.rotation.x = -1.65;
+            (hero.grabAura.material as THREE.MeshBasicMaterial).opacity = 0.72;
+            hero.grabAura.scale.setScalar(1 + Math.sin(now * 0.02) * 0.12);
+          } else {
+            hero.leftArm.rotation.x = -Math.sin(sim.runCycle) * strideAmp * 0.9;
+            hero.rightArm.rotation.x = Math.sin(sim.runCycle) * strideAmp * 0.9;
+            (hero.grabAura.material as THREE.MeshBasicMaterial).opacity = 0;
+          }
         }
 
         hero.tail.rotation.y = Math.sin(now * 0.01) * 0.35;

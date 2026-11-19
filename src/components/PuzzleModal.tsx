@@ -29,7 +29,7 @@ import { PatternShapeSvg } from './GameArtwork';
 interface PuzzleModalProps {
   puzzle: GatePuzzle;
   voiceEnabled: boolean;
-  onSolved: (firstTry: boolean) => void;
+  onSolved: (firstTry: boolean, solveSeconds: number) => void;
   onCancel: () => void;
 }
 
@@ -44,12 +44,14 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
   onCancel,
 }) => {
   const recognitionRef = useRef<SpeechRecognitionHandle | null>(null);
+  const openedAtRef = useRef<number>(performance.now());
   const micSupported = isSpeechRecognitionSupported();
   const [focusSlot, setFocusSlot] = useState<FocusSlot>(voiceEnabled || micSupported ? -1 : 0);
   const [showHint, setShowHint] = useState<boolean>(false);
   const [wrongAttemptIndices, setWrongAttemptIndices] = useState<number[]>([]);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [solved, setSolved] = useState<boolean>(false);
+  const [solveSummary, setSolveSummary] = useState<{ seconds: number; speedBonus: number } | null>(null);
 
   const [isLoadingVoice, setIsLoadingVoice] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
@@ -91,8 +93,9 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
     });
   }, [puzzle, speechRate]);
 
-  // Automatically read the question aloud for pre-readers when modal opens
+  // Reset timer and automatically read the question aloud for pre-readers when modal opens
   useEffect(() => {
+    openedAtRef.current = performance.now();
     if (voiceEnabled) {
       readPromptAloud();
     }
@@ -100,7 +103,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
       stopSpeaking();
       recognitionRef.current?.stop();
     };
-  }, [voiceEnabled, readPromptAloud]);
+  }, [puzzle.id, voiceEnabled, readPromptAloud]);
 
   const handleChoose = useCallback(
     (idx: number) => {
@@ -111,14 +114,17 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
       setIsListening(false);
 
       if (idx === puzzle.correctIndex) {
+        const solveSeconds = Math.max(0.2, (performance.now() - openedAtRef.current) / 1000);
+        const speedBonus = Math.max(0, Math.min(150, Math.round((16 - solveSeconds) * 12.5)));
         soundEngine.playCorrect();
         setSolved(true);
+        setSolveSummary({ seconds: solveSeconds, speedBonus });
         setStatusMessage(puzzle.funFact);
         if (voiceEnabled) {
           speakText(`Awesome! ${puzzle.funFact}`, { rate: speechRate });
         }
         setTimeout(() => {
-          onSolved(wrongAttemptIndices.length === 0);
+          onSolved(wrongAttemptIndices.length === 0, solveSeconds);
         }, voiceEnabled ? 1900 : 1150);
       } else {
         soundEngine.playTryAgain();
@@ -580,8 +586,13 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
           <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-4 flex items-start gap-3">
             <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
             <div>
-              <div className="font-display font-bold text-lg text-emerald-900">
-                Awesome! Gate Unlocked!
+              <div className="flex flex-wrap items-center gap-2 font-display font-bold text-lg text-emerald-900">
+                <span>Awesome! Gate Unlocked!</span>
+                {solveSummary && solveSummary.speedBonus > 0 && (
+                  <span className="font-mono-num text-xs sm:text-sm font-extrabold px-2 py-0.5 rounded-lg bg-amber-300 text-slate-950">
+                    Speed +{solveSummary.speedBonus} ({solveSummary.seconds.toFixed(1)}s)
+                  </span>
+                )}
               </div>
               <p className="text-sm sm:text-base text-emerald-800 font-medium">{statusMessage}</p>
             </div>

@@ -7,6 +7,7 @@ import {
   Forest3DCanvas,
   Forest3DHandle,
   ForestHudSnapshot,
+  LevelSpeedSummary,
 } from './components/Forest3DCanvas';
 import { GameHUD } from './components/GameHUD';
 import {
@@ -202,6 +203,9 @@ export default function App() {
     berriesTotal: number;
     score: number;
     critter: CritterInfo;
+    clearSeconds: number;
+    stageSpeedBonus: number;
+    puzzleSpeedBonus: number;
   } | null>(null);
 
   const forestRef = useRef<Forest3DHandle | null>(null);
@@ -307,11 +311,11 @@ export default function App() {
   );
 
   const handlePuzzleSolved = useCallback(
-    (firstTry: boolean) => {
+    (firstTry: boolean, solveSeconds: number) => {
       if (!activePuzzle) return;
       const solvedPuzzle = activePuzzle;
       setActivePuzzle(null);
-      forestRef.current?.resolvePuzzle(solvedPuzzle, firstTry);
+      forestRef.current?.resolvePuzzle(solvedPuzzle, firstTry, solveSeconds);
 
       setStats((prev) => {
         const next: ProgressStats = {
@@ -339,7 +343,8 @@ export default function App() {
       starsEarned: number,
       berriesCollected: number,
       berriesTotal: number,
-      critter: CritterInfo
+      critter: CritterInfo,
+      speedSummary: LevelSpeedSummary
     ) => {
       setRunScore(finalScore);
       setLevelResult({
@@ -348,6 +353,9 @@ export default function App() {
         berriesTotal,
         score: finalScore,
         critter,
+        clearSeconds: speedSummary.clearSeconds,
+        stageSpeedBonus: speedSummary.stageSpeedBonus,
+        puzzleSpeedBonus: speedSummary.puzzleSpeedBonus,
       });
       setScreen('LEVEL_COMPLETE');
 
@@ -643,6 +651,9 @@ export default function App() {
               score={levelResult.score}
               berriesCollected={levelResult.berriesCollected}
               berriesTotal={levelResult.berriesTotal}
+              clearSeconds={levelResult.clearSeconds}
+              stageSpeedBonus={levelResult.stageSpeedBonus}
+              puzzleSpeedBonus={levelResult.puzzleSpeedBonus}
               voiceEnabled={voiceEnabled}
               onNextLevel={() => startLevel(levelNumber + 1, levelResult.score)}
               onExitToTitle={() => setScreen('TITLE_MENU')}

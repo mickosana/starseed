@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, Home, Play, RotateCcw, Star, Trophy, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, BookOpen, Home, Play, RotateCcw, Star, Timer, Trophy, X, Zap } from 'lucide-react';
 import { CRITTER_ROSTER } from '../game/curriculum';
 import { soundEngine } from '../game/audio';
 import { speakText, stopSpeaking } from '../game/voice';
@@ -146,9 +146,19 @@ interface LevelCompleteModalProps {
   score: number;
   berriesCollected: number;
   berriesTotal: number;
+  clearSeconds: number;
+  stageSpeedBonus: number;
+  puzzleSpeedBonus: number;
   voiceEnabled: boolean;
   onNextLevel: () => void;
   onExitToTitle: () => void;
+}
+
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${rem.toString().padStart(2, '0')}`;
 }
 
 export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
@@ -158,11 +168,15 @@ export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
   score,
   berriesCollected,
   berriesTotal,
+  clearSeconds,
+  stageSpeedBonus,
+  puzzleSpeedBonus,
   voiceEnabled,
   onNextLevel,
   onExitToTitle,
 }) => {
   const [focusIdx, setFocusIdx] = useState(0);
+  const confettiCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     if (voiceEnabled) {
@@ -172,6 +186,97 @@ export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
     }
     return () => stopSpeaking();
   }, [voiceEnabled, critter]);
+
+  // Festive celebratory confetti fountain & twinkling star burst behind the modal
+  useEffect(() => {
+    const canvas = confettiCanvasRef.current;
+    if (!canvas) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const isTv =
+      typeof navigator !== 'undefined' &&
+      /Android|TV|AFT|BRAVIA|MIBOX|SHIELD|WebView|; wv\)/i.test(navigator.userAgent);
+
+    let width = 0;
+    let height = 0;
+    const resize = () => {
+      width = Math.max(1, window.innerWidth);
+      height = Math.max(1, window.innerHeight);
+      const scale = isTv ? Math.min(1, 960 / width) : Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const colors = ['#FBBF24', '#34D399', '#38BDF8', '#F472B6', '#A78BFA', '#FDE047'];
+    const count = isTv ? 54 : 84;
+    const pieces = Array.from({ length: count }, (_, i) => {
+      const fromLeft = i % 2 === 0;
+      return {
+        x: fromLeft ? width * (0.18 + (i % 7) * 0.03) : width * (0.82 - (i % 7) * 0.03),
+        y: height * (0.58 + (i % 5) * 0.04),
+        vx: (fromLeft ? 1 : -1) * (120 + (i % 11) * 28),
+        vy: -(380 + (i % 9) * 58),
+        w: 7 + (i % 5) * 2,
+        h: 4 + (i % 3) * 2,
+        rot: i * 0.4,
+        rotV: (i % 2 === 0 ? 1 : -1) * (3 + (i % 4) * 1.4),
+        color: colors[i % colors.length],
+        isStar: i % 5 === 0,
+      };
+    });
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    const minFrameMs = isTv ? 28 : 16;
+
+    const draw = (now: number) => {
+      rafId = window.requestAnimationFrame(draw);
+      const elapsed = now - lastTs;
+      if (elapsed < minFrameMs) return;
+      const dt = Math.min(0.05, elapsed / 1000);
+      lastTs = now;
+
+      ctx.clearRect(0, 0, width, height);
+      for (const p of pieces) {
+        p.vy += 420 * dt;
+        p.vx *= 1 - 0.35 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.rotV * dt;
+
+        if (p.y > height + 24) {
+          p.y = -18;
+          p.x = ((p.x + width * 0.37) % width + width) % width;
+          p.vx = (Math.random() - 0.5) * 90;
+          p.vy = 80 + Math.random() * 140;
+        }
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        if (p.isStar) {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.w * 0.48, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
+        }
+        ctx.restore();
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
 
   useGamepadNavigation({
     enabled: true,
@@ -230,31 +335,41 @@ export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75">
-      <div className="w-full max-w-xl bg-[#FFFDF7] text-slate-900 rounded-3xl border-4 border-amber-400 p-6 sm:p-8 shadow-2xl text-center">
+      <canvas
+        ref={confettiCanvasRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 w-full h-full z-40"
+      />
+      <div className="animate-celebrate-pop relative z-50 w-full max-w-xl bg-[#FFFDF7] text-slate-900 rounded-3xl border-4 border-amber-400 p-6 sm:p-8 shadow-2xl text-center">
         <div className="text-sm font-bold text-emerald-700 mb-1">
-          Island {levelNumber} Complete
+          Stage {levelNumber} Complete
         </div>
         <h2 className="font-display font-extrabold text-3xl sm:text-4xl text-slate-900 mb-4">
           You Rescued {critter.name}!
         </h2>
 
-        {/* Stars Earned */}
-        <div className="flex items-center justify-center gap-2 mb-5">
+        {/* Stars Earned (Staggered Pop Celebration) */}
+        <div className="flex items-center justify-center gap-3 mb-5">
           {[1, 2, 3].map((s) => (
-            <Star
+            <div
               key={s}
-              className={`w-10 h-10 ${
-                s <= starsEarned
-                  ? 'fill-amber-400 text-amber-500'
-                  : 'fill-slate-200 text-slate-300'
-              }`}
-            />
+              className="animate-star-burst"
+              style={{ animationDelay: `${120 + (s - 1) * 150}ms` }}
+            >
+              <Star
+                className={`w-11 h-11 ${
+                  s <= starsEarned
+                    ? 'fill-amber-400 text-amber-500 drop-shadow-[0_3px_8px_rgba(245,158,11,0.45)]'
+                    : 'fill-slate-200 text-slate-300'
+                }`}
+              />
+            </div>
           ))}
         </div>
 
         {/* Critter Sticker & Educational Fun Fact */}
-        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 mb-5 flex flex-col sm:flex-row items-center gap-4 text-left">
-          <div className="shrink-0">
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 mb-4 flex flex-col sm:flex-row items-center gap-4 text-left">
+          <div className="shrink-0 animate-critter-cheer">
             <CritterPortrait critter={critter} size={88} />
           </div>
           <div>
@@ -270,13 +385,29 @@ export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
           </div>
         </div>
 
-        {/* Unboxed Summary Metrics */}
-        <div className="flex items-center justify-center gap-4 text-base font-bold text-slate-700 mb-6">
-          <span className="font-mono-num">
-            Starberries: {berriesCollected}/{berriesTotal}
+        {/* Speed & Performance Metrics */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5 text-sm sm:text-base font-bold text-slate-700 mb-5">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 font-mono-num">
+            <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+            {berriesCollected}/{berriesTotal}
           </span>
-          <span aria-hidden="true" className="text-slate-300">·</span>
-          <span className="font-mono-num">Total Score: {score}</span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 font-mono-num">
+            <Timer className="w-4 h-4 text-sky-600" />
+            Time {formatDuration(clearSeconds)}
+            {stageSpeedBonus > 0 && (
+              <span className="text-emerald-700"> (+{stageSpeedBonus})</span>
+            )}
+          </span>
+          {puzzleSpeedBonus > 0 && (
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-mono-num">
+              <Zap className="w-4 h-4 text-amber-500" />
+              Quiz Speed +{puzzleSpeedBonus}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-900 text-amber-300 font-mono-num">
+            <Trophy className="w-4 h-4" />
+            Score {score}
+          </span>
         </div>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -290,7 +421,7 @@ export const LevelCompleteModal: React.FC<LevelCompleteModalProps> = ({
               focusIdx === 0 ? 'tv-focused' : ''
             }`}
           >
-            <span>Next Island</span>
+            <span>Next Stage</span>
             <ArrowRight className="w-5 h-5" />
           </button>
 
