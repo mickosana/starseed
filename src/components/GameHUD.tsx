@@ -4,18 +4,24 @@ import {
   CalendarCheck,
   Camera,
   CameraOff,
+  CloudFog,
+  CloudRain,
   Coins,
   Gamepad2,
   Heart,
   Pause,
   Star,
+  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { ScenarioKind, WeatherKind } from '../game/types';
 
 interface GameHUDProps {
   levelNumber: number;
   levelTitle: string;
+  scenario: ScenarioKind;
+  weather: WeatherKind;
   hearts: number;
   maxHearts: number;
   berriesCollected: number;
@@ -40,6 +46,8 @@ interface GameHUDProps {
 export const GameHUD: React.FC<GameHUDProps> = ({
   levelNumber,
   levelTitle,
+  scenario,
+  weather,
   hearts,
   maxHearts,
   berriesCollected,
@@ -60,6 +68,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenDailyMissions,
   onPause,
 }) => {
+  const weatherDisplay =
+    weather === 'rainy'
+      ? { label: 'Rainy', Icon: CloudRain, colorClass: 'text-sky-300' }
+      : weather === 'misty'
+        ? { label: 'Misty', Icon: CloudFog, colorClass: 'text-slate-200' }
+        : { label: 'Clear', Icon: Sun, colorClass: 'text-amber-300' };
+  const WeatherIcon = weatherDisplay.Icon;
+
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-4 sm:px-6 py-3">
@@ -67,7 +83,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="flex flex-wrap items-center gap-3 sm:gap-5 bg-[#0C241D]/92 border border-emerald-400/25 rounded-2xl px-4 py-2 shadow-md">
           <div className="flex items-center gap-2">
             <span className="font-display font-extrabold text-sm sm:text-base text-amber-300 whitespace-nowrap">
-              Forest {levelNumber}
+              {scenario === 'city' ? 'City' : 'Forest'} {levelNumber}
             </span>
             <span aria-hidden="true" className="text-emerald-400/50 hidden sm:inline">·</span>
             <span className="text-sm sm:text-base font-semibold text-emerald-50 hidden sm:inline whitespace-nowrap">
@@ -98,8 +114,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
           </div>
 
+          {/* Live Dynamic Weather */}
+          <div
+            className={`hidden md:flex items-center gap-1.5 text-sm font-semibold ${weatherDisplay.colorClass}`}
+            aria-label={`Weather: ${weatherDisplay.label}`}
+          >
+            <WeatherIcon className="w-4 h-4" />
+            <span>{weatherDisplay.label}</span>
+          </div>
+
           {/* Trail Progress */}
-          <div className="hidden md:flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
+          <div className="hidden lg:flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
             <span>Trail</span>
             <span className="font-mono-num font-bold text-emerald-50">{progressPct}%</span>
           </div>

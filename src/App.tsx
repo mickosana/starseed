@@ -46,14 +46,22 @@ import {
   GatePuzzle,
   LearningTrack,
   ProgressStats,
+  ScenarioKind,
 } from './game/types';
 
 const STATS_STORAGE_KEY = 'starseed_valley_progress_v1';
 const PREFS_STORAGE_KEY = 'starseed_valley_prefs_v1';
+const CITY_DISTRICT_NAMES = [
+  'Sunrise Avenue',
+  'Emerald Plaza',
+  'Twilight Midtown',
+  'Harbor Skyline',
+];
 
 interface UserPrefs {
   ageTier: AgeTier;
   track: LearningTrack;
+  scenario: ScenarioKind;
 }
 
 function loadPrefs(): UserPrefs {
@@ -72,12 +80,13 @@ function loadPrefs(): UserPrefs {
         parsed.track === 'science'
           ? parsed.track
           : 'mixed';
-      return { ageTier: validAge, track: validTrack };
+      const validScenario: ScenarioKind = parsed.scenario === 'city' ? 'city' : 'forest';
+      return { ageTier: validAge, track: validTrack, scenario: validScenario };
     }
   } catch {
     // Ignore storage read error
   }
-  return { ageTier: 'explorer', track: 'mixed' };
+  return { ageTier: 'explorer', track: 'mixed', scenario: 'forest' };
 }
 
 function savePrefs(prefs: UserPrefs): void {
@@ -126,21 +135,30 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [ageTier, setAgeTierState] = useState<AgeTier>(initialPrefs.ageTier);
   const [track, setTrackState] = useState<LearningTrack>(initialPrefs.track);
+  const [scenario, setScenarioState] = useState<ScenarioKind>(initialPrefs.scenario);
 
   const setAgeTier = useCallback(
     (nextTier: AgeTier) => {
       setAgeTierState(nextTier);
-      savePrefs({ ageTier: nextTier, track });
+      savePrefs({ ageTier: nextTier, track, scenario });
     },
-    [track]
+    [track, scenario]
   );
 
   const setTrack = useCallback(
     (nextTrack: LearningTrack) => {
       setTrackState(nextTrack);
-      savePrefs({ ageTier, track: nextTrack });
+      savePrefs({ ageTier, track: nextTrack, scenario });
     },
-    [ageTier]
+    [ageTier, scenario]
+  );
+
+  const setScenario = useCallback(
+    (nextScenario: ScenarioKind) => {
+      setScenarioState(nextScenario);
+      savePrefs({ ageTier, track, scenario: nextScenario });
+    },
+    [ageTier, track]
   );
   const [stats, setStats] = useState<ProgressStats>(() => loadStats());
   const [dailyMissions, setDailyMissions] = useState<DailyMissionState>(() =>
@@ -174,6 +192,7 @@ export default function App() {
     isRunning: false,
     isGrabbing: false,
     actionLabel: '',
+    weather: 'clear',
   });
 
   const [activePuzzle, setActivePuzzle] = useState<GatePuzzle | null>(null);
@@ -495,7 +514,10 @@ export default function App() {
   }, [stats]);
 
   const dailyClaimableCount = useMemo(() => getClaimableCount(dailyMissions), [dailyMissions]);
-  const currentBiome = BIOMES[(levelNumber - 1) % BIOMES.length];
+  const biomeIndex = (levelNumber - 1) % BIOMES.length;
+  const currentBiome = BIOMES[biomeIndex];
+  const levelTitle =
+    scenario === 'city' ? CITY_DISTRICT_NAMES[biomeIndex] : currentBiome.name;
   const currentCritter = CRITTER_ROSTER[(levelNumber - 1) % CRITTER_ROSTER.length];
   const anyModalOpen = showDailyMissions || showStickerBook;
 
@@ -505,6 +527,7 @@ export default function App() {
         <TitleScreen
           ageTier={ageTier}
           track={track}
+          scenario={scenario}
           stats={stats}
           dailyClaimableCount={dailyClaimableCount}
           modalOpen={anyModalOpen}
@@ -513,6 +536,7 @@ export default function App() {
           cameraEnabled={cameraEnabled}
           onSelectAgeTier={setAgeTier}
           onSelectTrack={setTrack}
+          onSelectScenario={setScenario}
           onToggleCamera={setCameraEnabled}
           onStartGame={startNewGame}
           onOpenDailyMissions={openDailyMissionsPanel}
@@ -525,9 +549,10 @@ export default function App() {
       {screen !== 'TITLE_MENU' && (
         <div className="relative w-full h-full overflow-hidden">
           <Forest3DCanvas
-            key={`${levelNumber}-${runSeedKey}`}
+            key={`${scenario}-${levelNumber}-${runSeedKey}`}
             ref={forestRef}
             levelNumber={levelNumber}
+            scenario={scenario}
             ageTier={ageTier}
             track={track}
             initialScore={runScore}
@@ -544,7 +569,9 @@ export default function App() {
 
           <GameHUD
             levelNumber={levelNumber}
-            levelTitle={currentBiome.name}
+            levelTitle={levelTitle}
+            scenario={scenario}
+            weather={hud.weather}
             hearts={hud.hearts}
             maxHearts={hud.maxHearts}
             berriesCollected={hud.berriesCollected}
@@ -601,7 +628,7 @@ export default function App() {
           {screen === 'PAUSED' && !anyModalOpen && (
             <PauseModal
               levelNumber={levelNumber}
-              levelTitle={currentBiome.name}
+              levelTitle={levelTitle}
               onResume={() => setScreen('PLAYING')}
               onRestartLevel={() => startLevel(levelNumber, Math.max(0, runScore))}
               onExitToTitle={() => setScreen('TITLE_MENU')}

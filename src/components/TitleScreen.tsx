@@ -1,6 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLines, BookOpen, CalendarCheck, Camera, Gamepad2, Play, Volume2, VolumeX } from 'lucide-react';
-import { AgeTier, LearningTrack, ProgressStats } from '../game/types';
+import {
+  AudioLines,
+  BookOpen,
+  Building2,
+  CalendarCheck,
+  Camera,
+  Gamepad2,
+  Play,
+  TreePine,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AgeTier, LearningTrack, ProgressStats, ScenarioKind } from '../game/types';
 import { soundEngine } from '../game/audio';
 import { CRITTER_ROSTER, DIFFICULTY_PROFILES } from '../game/curriculum';
 import { GamepadDirection, useGamepadNavigation } from '../game/useGamepad';
@@ -10,6 +21,7 @@ import { StarseedLogo } from './GameArtwork';
 interface TitleScreenProps {
   ageTier: AgeTier;
   track: LearningTrack;
+  scenario: ScenarioKind;
   stats: ProgressStats;
   dailyClaimableCount: number;
   modalOpen?: boolean;
@@ -18,6 +30,7 @@ interface TitleScreenProps {
   cameraEnabled: boolean;
   onSelectAgeTier: (tier: AgeTier) => void;
   onSelectTrack: (track: LearningTrack) => void;
+  onSelectScenario: (scenario: ScenarioKind) => void;
   onToggleCamera: (enabled: boolean) => void;
   onStartGame: () => void;
   onOpenDailyMissions: () => void;
@@ -42,6 +55,7 @@ const TRACK_OPTIONS: Array<{ id: LearningTrack; label: string }> = [
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   ageTier,
   track,
+  scenario,
   stats,
   dailyClaimableCount,
   modalOpen = false,
@@ -50,6 +64,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   cameraEnabled,
   onSelectAgeTier,
   onSelectTrack,
+  onSelectScenario,
   onToggleCamera,
   onStartGame,
   onOpenDailyMissions,
@@ -61,9 +76,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   // TV remote D-pad row/col state:
   // Row 0 = Age Tier (0..2)
   // Row 1 = Track (0..3)
-  // Row 2 = Play Mode (0=TV/Joystick, 1=Camera AI)
-  // Row 3 = Actions (0=Start, 1=Daily Missions, 2=Critter Book, 3=Read Aloud, 4=Mute)
-  const [focusRow, setFocusRow] = useState<number>(3);
+  // Row 2 = World Scenario (0=Woodland Forest, 1=Metro City)
+  // Row 3 = Play Mode (0=TV/Joystick, 1=Camera AI)
+  // Row 4 = Actions (0=Start, 1=Daily Missions, 2=Critter Book, 3=Read Aloud, 4=Mute)
+  const [focusRow, setFocusRow] = useState<number>(4);
   const [focusCol, setFocusCol] = useState<number>(0);
 
   const startBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -233,7 +249,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const getMaxCol = (row: number) => {
     if (row === 0) return 2;
     if (row === 1) return 3;
-    if (row === 2) return 1;
+    if (row === 2 || row === 3) return 1;
     return 4;
   };
 
@@ -247,7 +263,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       });
     } else if (dir === 'down') {
       setFocusRow((r) => {
-        const nextR = Math.min(3, r + 1);
+        const nextR = Math.min(4, r + 1);
         setFocusCol((c) => Math.min(c, getMaxCol(nextR)));
         return nextR;
       });
@@ -267,6 +283,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       soundEngine.playUiSelect();
       onSelectTrack(TRACK_OPTIONS[focusCol].id);
     } else if (focusRow === 2) {
+      soundEngine.playUiSelect();
+      onSelectScenario(focusCol === 1 ? 'city' : 'forest');
+    } else if (focusRow === 3) {
       soundEngine.playUiSelect();
       onToggleCamera(focusCol === 1);
     } else {
@@ -292,6 +311,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     focusCol,
     onSelectAgeTier,
     onSelectTrack,
+    onSelectScenario,
     onToggleCamera,
     onStartGame,
     onOpenDailyMissions,
@@ -406,19 +426,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       />
 
       {/* Main Content Container */}
-      <div className="relative z-10 flex-1 flex flex-col justify-center px-6 sm:px-12 lg:px-16 max-w-3xl">
+      <div className="relative z-10 flex-1 flex flex-col justify-center px-6 sm:px-12 lg:px-16 max-w-4xl">
         {/* Bespoke Inline SVG Title Lockup */}
-        <div className="mb-3 sm:mb-4">
+        <div className="mb-2 sm:mb-3">
           <div className="animate-title-logo inline-block">
-            <StarseedLogo className="w-[240px] sm:w-[320px] lg:w-[370px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)]" />
+            <StarseedLogo className="w-[220px] sm:w-[290px] lg:w-[340px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)]" />
           </div>
-          <p className="mt-1.5 text-sm sm:text-base lg:text-lg text-[#ECFDF5]/90 max-w-lg font-medium leading-snug">
-            Run through a 3D forest, hop over fallen logs, grab glowing starberries, and solve spoken Star Gate puzzles.
+          <p className="mt-1 text-sm sm:text-base text-[#ECFDF5]/90 max-w-xl font-medium leading-snug">
+            Run through sunlit forests or bustling city streets, brave dynamic weather, and solve spoken Star Gate puzzles.
           </p>
         </div>
 
         {/* Clean Unboxed Stats Line */}
-        <div className="flex flex-wrap items-center gap-3 text-sm sm:text-base text-amber-200/90 font-semibold mb-4">
+        <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-amber-200/90 font-semibold mb-2.5">
           <span className="font-mono-num">Best Score: {stats.highScore}</span>
           <span aria-hidden="true" className="text-emerald-400/70">·</span>
           <span className="font-mono-num">Star Coins: {stats.starCoins}</span>
@@ -429,11 +449,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Age Tier Selector (Row 0) */}
-        <div className="mb-3">
-          <div className="text-xs sm:text-sm font-semibold text-emerald-200/85 mb-1.5">
+        <div className="mb-2">
+          <div className="text-xs font-semibold text-emerald-200/85 mb-1">
             Difficulty & Age
           </div>
-          <div className="inline-flex flex-wrap gap-2 bg-[#091D17]/80 p-1.5 rounded-2xl border border-emerald-400/20">
+          <div className="inline-flex flex-wrap gap-1.5 bg-[#091D17]/80 p-1 rounded-2xl border border-emerald-400/20">
             {AGE_OPTIONS.map((opt, idx) => {
               const active = ageTier === opt.id;
               const isFocused = focusRow === 0 && focusCol === idx;
@@ -448,15 +468,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     setFocusCol(idx);
                     onSelectAgeTier(opt.id);
                   }}
-                  className={`tv-focusable min-h-[46px] px-4 py-1.5 rounded-xl text-left flex flex-col justify-center whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`tv-focusable min-h-[42px] px-3.5 py-1 rounded-xl text-left flex flex-col justify-center whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-emerald-500 text-slate-950 font-bold shadow-md'
                       : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
                   } ${isFocused ? 'tv-focused' : ''}`}
                 >
-                  <span className="text-sm sm:text-base leading-tight">{opt.label}</span>
+                  <span className="text-sm leading-tight">{opt.label}</span>
                   <span
-                    className={`text-xs leading-tight ${
+                    className={`text-[11px] leading-tight ${
                       active ? 'text-slate-900/80' : 'text-emerald-200/70'
                     }`}
                   >
@@ -466,17 +486,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               );
             })}
           </div>
-          <p className="mt-1.5 text-xs sm:text-sm text-emerald-100/80 font-medium">
+          <p className="mt-1 text-xs text-emerald-100/80 font-medium">
             {DIFFICULTY_PROFILES[ageTier].summary}
           </p>
         </div>
 
         {/* Learning Track Selector (Row 1) */}
-        <div className="mb-3">
-          <div className="text-xs sm:text-sm font-semibold text-emerald-200/85 mb-1.5">
+        <div className="mb-2">
+          <div className="text-xs font-semibold text-emerald-200/85 mb-1">
             Learning Adventure
           </div>
-          <div className="inline-flex flex-wrap gap-2 bg-[#091D17]/80 p-1.5 rounded-2xl border border-emerald-400/20">
+          <div className="inline-flex flex-wrap gap-1.5 bg-[#091D17]/80 p-1 rounded-2xl border border-emerald-400/20">
             {TRACK_OPTIONS.map((opt, idx) => {
               const active = track === opt.id;
               const isFocused = focusRow === 1 && focusCol === idx;
@@ -491,7 +511,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     setFocusCol(idx);
                     onSelectTrack(opt.id);
                   }}
-                  className={`tv-focusable min-h-[44px] px-4 py-1.5 rounded-xl text-sm sm:text-base whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`tv-focusable min-h-[40px] px-4 py-1 rounded-xl text-sm whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-amber-400 text-slate-950 font-bold shadow-md'
                       : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
@@ -504,12 +524,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
 
-        {/* Play Mode Selector (Row 2): TV/Joystick vs Camera AI Active Motion */}
-        <div className="mb-5">
-          <div className="text-xs sm:text-sm font-semibold text-emerald-200/85 mb-1.5">
-            Active Controls
+        {/* World Scenario Selector (Row 2): Forest Trail vs Metro City */}
+        <div className="mb-2">
+          <div className="text-xs font-semibold text-emerald-200/85 mb-1">
+            World Scenario
           </div>
-          <div className="inline-flex flex-wrap gap-2 bg-[#091D17]/80 p-1.5 rounded-2xl border border-emerald-400/20">
+          <div className="inline-flex flex-wrap gap-1.5 bg-[#091D17]/80 p-1 rounded-2xl border border-emerald-400/20">
             <button
               type="button"
               onClick={() => {
@@ -517,16 +537,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 soundEngine.playUiSelect();
                 setFocusRow(2);
                 setFocusCol(0);
-                onToggleCamera(false);
+                onSelectScenario('forest');
               }}
-              className={`tv-focusable min-h-[46px] px-4 py-2 rounded-xl text-sm sm:text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                !cameraEnabled
-                  ? 'bg-sky-400 text-slate-950 font-bold shadow-md'
+              className={`tv-focusable min-h-[42px] px-4 py-1.5 rounded-xl text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                scenario === 'forest'
+                  ? 'bg-emerald-400 text-slate-950 font-bold shadow-md'
                   : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
               } ${focusRow === 2 && focusCol === 0 ? 'tv-focused' : ''}`}
             >
-              <Gamepad2 className="w-5 h-5" />
-              <span>TV Remote / Joystick</span>
+              <TreePine className="w-4 h-4" />
+              <span>Woodland Forest</span>
             </button>
 
             <button
@@ -536,22 +556,68 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 soundEngine.playUiSelect();
                 setFocusRow(2);
                 setFocusCol(1);
-                onToggleCamera(true);
+                onSelectScenario('city');
               }}
-              className={`tv-focusable min-h-[46px] px-4 py-2 rounded-xl text-sm sm:text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                cameraEnabled
-                  ? 'bg-sky-400 text-slate-950 font-bold shadow-md'
+              className={`tv-focusable min-h-[42px] px-4 py-1.5 rounded-xl text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                scenario === 'city'
+                  ? 'bg-indigo-400 text-slate-950 font-bold shadow-md'
                   : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
               } ${focusRow === 2 && focusCol === 1 ? 'tv-focused' : ''}`}
             >
-              <Camera className="w-5 h-5" />
+              <Building2 className="w-4 h-4" />
+              <span>Metro City</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Play Mode Selector (Row 3): TV/Joystick vs Camera AI Active Motion */}
+        <div className="mb-3.5">
+          <div className="text-xs font-semibold text-emerald-200/85 mb-1">
+            Active Controls
+          </div>
+          <div className="inline-flex flex-wrap gap-1.5 bg-[#091D17]/80 p-1 rounded-2xl border border-emerald-400/20">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiSelect();
+                setFocusRow(3);
+                setFocusCol(0);
+                onToggleCamera(false);
+              }}
+              className={`tv-focusable min-h-[42px] px-4 py-1.5 rounded-xl text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                !cameraEnabled
+                  ? 'bg-sky-400 text-slate-950 font-bold shadow-md'
+                  : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
+              } ${focusRow === 3 && focusCol === 0 ? 'tv-focused' : ''}`}
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>TV Remote / Joystick</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiSelect();
+                setFocusRow(3);
+                setFocusCol(1);
+                onToggleCamera(true);
+              }}
+              className={`tv-focusable min-h-[42px] px-4 py-1.5 rounded-xl text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                cameraEnabled
+                  ? 'bg-sky-400 text-slate-950 font-bold shadow-md'
+                  : 'text-emerald-50/85 hover:bg-emerald-900/50 font-semibold'
+              } ${focusRow === 3 && focusCol === 1 ? 'tv-focused' : ''}`}
+            >
+              <Camera className="w-4 h-4" />
               <span>Camera AI Body Play</span>
             </button>
           </div>
         </div>
 
-        {/* Primary & Secondary Action Buttons (Row 3) */}
-        <div className="flex flex-wrap items-center gap-3">
+        {/* Primary & Secondary Action Buttons (Row 4) */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             ref={startBtnRef}
             type="button"
@@ -561,12 +627,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               soundEngine.playUiSelect();
               onStartGame();
             }}
-            className={`tv-focusable min-h-[56px] px-7 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-extrabold text-lg sm:text-xl flex items-center gap-2.5 shadow-lg whitespace-nowrap shrink-0 cursor-pointer ${
-              focusRow === 3 && focusCol === 0 ? 'tv-focused' : ''
+            className={`tv-focusable min-h-[52px] px-6 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-extrabold text-lg flex items-center gap-2.5 shadow-lg whitespace-nowrap shrink-0 cursor-pointer ${
+              focusRow === 4 && focusCol === 0 ? 'tv-focused' : ''
             }`}
           >
-            <Play className="w-6 h-6 fill-slate-950" />
-            <span>Start Forest Run</span>
+            <Play className="w-5 h-5 fill-slate-950" />
+            <span>{scenario === 'city' ? 'Start City Run' : 'Start Forest Run'}</span>
           </button>
 
           <button
@@ -574,12 +640,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={() => {
               soundEngine.unlock();
               soundEngine.playUiSelect();
-              setFocusRow(3);
+              setFocusRow(4);
               setFocusCol(1);
               onOpenDailyMissions();
             }}
-            className={`tv-focusable min-h-[56px] px-5 py-3 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 font-bold text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-              focusRow === 3 && focusCol === 1 ? 'tv-focused' : ''
+            className={`tv-focusable min-h-[52px] px-4 py-2.5 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 font-bold text-sm sm:text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+              focusRow === 4 && focusCol === 1 ? 'tv-focused' : ''
             }`}
           >
             <CalendarCheck className="w-5 h-5 text-amber-300" />
@@ -596,12 +662,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={() => {
               soundEngine.unlock();
               soundEngine.playUiSelect();
-              setFocusRow(3);
+              setFocusRow(4);
               setFocusCol(2);
               onOpenStickerBook();
             }}
-            className={`tv-focusable min-h-[56px] px-5 py-3 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 font-bold text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-              focusRow === 3 && focusCol === 2 ? 'tv-focused' : ''
+            className={`tv-focusable min-h-[52px] px-4 py-2.5 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 font-bold text-sm sm:text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+              focusRow === 4 && focusCol === 2 ? 'tv-focused' : ''
             }`}
           >
             <BookOpen className="w-5 h-5 text-amber-300" />
@@ -613,15 +679,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={() => {
               soundEngine.unlock();
               soundEngine.playUiSelect();
-              setFocusRow(3);
+              setFocusRow(4);
               setFocusCol(3);
               onToggleVoice();
             }}
-            className={`tv-focusable min-h-[56px] px-4 py-3 rounded-2xl border font-bold text-sm sm:text-base flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`tv-focusable min-h-[52px] px-4 py-2.5 rounded-2xl border font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
               voiceEnabled
                 ? 'bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 border-emerald-300'
                 : 'bg-[#13352B]/90 hover:bg-[#194639] text-emerald-100 border-emerald-400/30'
-            } ${focusRow === 3 && focusCol === 3 ? 'tv-focused' : ''}`}
+            } ${focusRow === 4 && focusCol === 3 ? 'tv-focused' : ''}`}
           >
             <AudioLines className="w-5 h-5" />
             <span>{voiceEnabled ? 'Read Aloud: On' : 'Read Aloud: Off'}</span>
@@ -632,12 +698,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             aria-label={isMuted ? 'Unmute Sound' : 'Mute Sound'}
             onClick={() => {
               soundEngine.unlock();
-              setFocusRow(3);
+              setFocusRow(4);
               setFocusCol(4);
               onToggleMute();
             }}
-            className={`tv-focusable min-h-[56px] min-w-[56px] px-4 py-3 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 flex items-center justify-center cursor-pointer ${
-              focusRow === 3 && focusCol === 4 ? 'tv-focused' : ''
+            className={`tv-focusable min-h-[52px] min-w-[52px] px-4 py-2.5 rounded-2xl bg-[#13352B]/90 hover:bg-[#194639] text-emerald-50 border border-emerald-400/30 flex items-center justify-center cursor-pointer ${
+              focusRow === 4 && focusCol === 4 ? 'tv-focused' : ''
             }`}
           >
             {isMuted ? <VolumeX className="w-6 h-6 text-rose-300" /> : <Volume2 className="w-6 h-6 text-emerald-300" />}

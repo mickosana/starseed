@@ -3,20 +3,33 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ActionVisionEngine, DetectedActions } from '../game/actionVision';
 import { soundEngine } from '../game/audio';
-import { CRITTER_ROSTER, generatePuzzle } from '../game/curriculum';
+import { CRITTER_ROSTER } from '../game/curriculum';
+import { drawGatePuzzle, prefetchAiPuzzleBank } from '../game/puzzleBank';
 import {
+  createBarkTexture,
   createBoulderObstacle,
   createBounceMushroom,
+  createBuildingFacadeTexture,
+  createCityBarrierObstacle,
+  createCityBouncePad,
+  createCityCrateObstacle,
+  createCityGroundTexture,
+  createCityPlazaGateAndCritter,
+  createCitySkyTexture,
   createContactShadowTexture,
   createFallenLogObstacle,
   createForestGroundTexture,
+  createForestSkyTexture,
+  createGlowSpriteTexture,
   createGoldenAcornCollectible,
   createHeroExplorer,
+  createMistParticleTexture,
   createStarberryCollectible,
   createStarGateAndCritter,
+  createSunbeamTexture,
   HeroRig,
 } from '../game/forestModels';
-import { AgeTier, CritterInfo, GatePuzzle, LearningTrack } from '../game/types';
+import { AgeTier, CritterInfo, GatePuzzle, LearningTrack, ScenarioKind, WeatherKind } from '../game/types';
 
 export interface ForestHudSnapshot {
   hearts: number;
@@ -28,6 +41,7 @@ export interface ForestHudSnapshot {
   isRunning: boolean;
   isGrabbing: boolean;
   actionLabel: string;
+  weather: WeatherKind;
 }
 
 export interface Forest3DHandle {
@@ -40,6 +54,7 @@ export interface Forest3DHandle {
 
 interface Forest3DCanvasProps {
   levelNumber: number;
+  scenario?: ScenarioKind;
   ageTier: AgeTier;
   track: LearningTrack;
   initialScore: number;
@@ -93,7 +108,20 @@ interface Particle3D {
   active: boolean;
 }
 
-const TRAIL_LENGTH = 148;
+interface GateCheckpoint {
+  id: string;
+  z: number;
+  isEnd: boolean;
+  group: THREE.Group;
+  triggered: boolean;
+  open: boolean;
+  categoryHint: 'math' | 'words' | 'science';
+}
+
+function getTrailLength(levelNumber: number): number {
+  return 310 + Math.min(150, Math.max(0, levelNumber - 1) * 30);
+}
+
 const MAX_HEARTS = 3;
 
 // Pre-allocated math helpers outside animation loop (zero GC)
@@ -102,11 +130,25 @@ const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
+const _workColor = new THREE.Color();
+const _clearFogColor = new THREE.Color();
+const _mistFogColor = new THREE.Color();
+const _rainFogColor = new THREE.Color();
+const _clearSunColor = new THREE.Color(0xfff7d6);
+const _mistSunColor = new THREE.Color(0xdbeafe);
+const _rainSunColor = new THREE.Color(0x93c5fd);
+const _clearHemiSky = new THREE.Color(0xfef9c3);
+const _mistHemiSky = new THREE.Color(0xe2e8f0);
+const _rainHemiSky = new THREE.Color(0x94a3b8);
+const _clearHemiGround = new THREE.Color();
+const _mistHemiGround = new THREE.Color(0x475569);
+const _rainHemiGround = new THREE.Color(0x1e293b);
 
 export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasProps>(
   (
     {
       levelNumber,
+      scenario = 'forest',
       ageTier,
       track,
       initialScore,
@@ -144,6 +186,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       hasActivePuzzle,
       cameraEnabled,
       levelNumber,
+      scenario,
       ageTier,
       track,
       initialScore,
@@ -153,6 +196,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       hasActivePuzzle,
       cameraEnabled,
       levelNumber,
+      scenario,
       ageTier,
       track,
       initialScore,
@@ -175,6 +219,8 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       onMissionEvent,
     };
 
+    const gatesRef = useRef<GateCheckpoint[]>([]);
+
     // Live simulation controls & mutable state
     const simRef = useRef({
       playerX: 0,
@@ -184,6 +230,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       onGround: true,
       forwardSpeed: 0,
       runCycle: 0,
+      trailLength: getTrailLength(levelNumber),
       hearts: MAX_HEARTS,
       score: initialScore,
       berriesCollected: 0,
@@ -193,10 +240,6 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       hitstopTimer: 0,
       shakeTimer: 0,
       squashY: 1,
-      midGateTriggered: false,
-      endGateTriggered: false,
-      midGateOpen: false,
-      endGateOpen: false,
       finished: false,
       // Inputs
       keyLeft: false,
@@ -285,12 +328,16 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         sim.score += bonus;
         soundEngine.playGateOpen();
 
-        if (puzzle.id.startsWith('mid-')) {
-          sim.midGateOpen = true;
-          sim.actionBanner = `Bonus Gate +${bonus}!`;
+        const matchedGate = gatesRef.current.find((g) => g.id === puzzle.id);
+        if (matchedGate) {
+          matchedGate.open = true;
+        }
+
+        const isEndGate = matchedGate ? matchedGate.isEnd : puzzle.id.startsWith('end-');
+        if (!isEndGate) {
+          sim.actionBanner = `Star Gate +${bonus}!`;
           sim.actionBannerTimer = 1.6;
         } else {
-          sim.endGateOpen = true;
           sim.finished = true;
           soundEngine.playLevelWin();
           const critter = CRITTER_ROSTER[(flagsRef.current.levelNumber - 1) % CRITTER_ROSTER.length];
@@ -312,10 +359,13 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       },
       stepBackFromGate: () => {
         const sim = simRef.current;
-        sim.playerZ += 4.2;
+        sim.playerZ += 4.5;
         sim.forwardSpeed = 0;
-        if (!sim.midGateOpen) sim.midGateTriggered = false;
-        if (!sim.endGateOpen) sim.endGateTriggered = false;
+        for (const gate of gatesRef.current) {
+          if (!gate.open) {
+            gate.triggered = false;
+          }
+        }
       },
     }));
 
@@ -442,13 +492,34 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
       const critter = CRITTER_ROSTER[(levelNumber - 1) % CRITTER_ROSTER.length];
+      const isCity = scenario === 'city';
 
       const scene = new THREE.Scene();
-      const skyColor = new THREE.Color(
-        levelNumber % 4 === 3 ? 0x22264b : levelNumber % 2 === 0 ? 0x1e5c4d : 0x2c6e49
-      );
-      scene.background = skyColor;
-      scene.fog = new THREE.FogExp2(skyColor.getHex(), 0.018);
+      const biomeMod = levelNumber % 4;
+      const clearFogHex = isCity
+        ? biomeMod === 3
+          ? 0x1e293b
+          : biomeMod === 2
+            ? 0x7c5848
+            : 0x7dd3fc
+        : biomeMod === 3
+          ? 0x162436
+          : biomeMod === 2
+            ? 0x1e5c4d
+            : 0x2a6640;
+      const clearFogDensity = isCity ? 0.0135 : 0.0155;
+      const mistFogDensity = isCity ? 0.031 : 0.034;
+      const rainFogDensity = isCity ? 0.022 : 0.0235;
+
+      _clearFogColor.setHex(clearFogHex);
+      _mistFogColor.setHex(isCity ? 0x94a3b8 : 0x8fb5aa);
+      _rainFogColor.setHex(isCity ? 0x334155 : 0x2f4f5c);
+      _clearHemiGround.setHex(isCity ? 0x334155 : 0x14532d);
+
+      const skyTex = isCity ? createCitySkyTexture(biomeMod) : createForestSkyTexture(biomeMod);
+      scene.background = skyTex;
+      const sceneFog = new THREE.FogExp2(clearFogHex, clearFogDensity);
+      scene.fog = sceneFog;
 
       // Studio Environment Map for metallic acorns & stars
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -460,15 +531,17 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         58,
         Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
         0.1,
-        78
+        92
       );
       camera.position.set(0, 3.8, 6.2);
 
-      // Warm/Cool 3-Point Forest Lighting
-      const hemi = new THREE.HemisphereLight(0xdbeafe, 0x14532d, 0.85);
+      // Sunlit Storybook 3-Point Lighting
+      const baseHemiIntensity = isCity ? 1.08 : 1.0;
+      const baseSunIntensity = isCity ? 2.15 : 2.05;
+      const hemi = new THREE.HemisphereLight(0xfef9c3, _clearHemiGround.getHex(), baseHemiIntensity);
       scene.add(hemi);
 
-      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
+      const sunLight = new THREE.DirectionalLight(0xfff7d6, baseSunIntensity);
       sunLight.position.set(14, 24, 12);
       sunLight.castShadow = !isSoftwareGl;
       const shadowRes = isTvOrMobileGpu ? 512 : 1024;
@@ -484,112 +557,480 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
       scene.add(sunLight);
       scene.add(sunLight.target);
 
-      const rimLight = new THREE.DirectionalLight(0x6ee7b7, 0.45);
+      const rimLight = new THREE.DirectionalLight(isCity ? 0x7dd3fc : 0x6ee7b7, 0.55);
       rimLight.position.set(-10, 8, -16);
       scene.add(rimLight);
 
-      // Forest Ground Terrain extending wide beyond trail (never boxed in!)
+      const trailLength = getTrailLength(levelNumber);
+      const lengthRatio = trailLength / 148;
+      const runEntropy =
+        Math.floor(Math.random() * 900000) + (Date.now() % 9973) + levelNumber * 173;
+
+      // Quietly top up AI puzzle bank for this tier/track while the kid explores
+      void prefetchAiPuzzleBank(
+        flagsRef.current.ageTier,
+        flagsRef.current.track,
+        levelNumber
+      );
+
+      // Ground Terrain extending wide beyond the 3-lane avenue / forest trail
       const maxAniso = isTvOrMobileGpu ? 2 : renderer.capabilities.getMaxAnisotropy();
-      const groundTex = createForestGroundTexture(maxAniso);
-      const groundGeo = new THREE.PlaneGeometry(72, TRAIL_LENGTH + 60);
+      const groundTex = isCity
+        ? createCityGroundTexture(maxAniso, trailLength)
+        : createForestGroundTexture(maxAniso, trailLength);
+      const groundGeo = new THREE.PlaneGeometry(72, trailLength + 60);
       const groundMat = new THREE.MeshStandardMaterial({
         map: groundTex,
-        roughness: 0.92,
-        metalness: 0.0,
+        roughness: isCity ? 0.82 : 0.9,
+        metalness: isCity ? 0.08 : 0.0,
       });
       const ground = new THREE.Mesh(groundGeo, groundMat);
       ground.rotation.x = -Math.PI / 2;
-      ground.position.set(0, 0, -TRAIL_LENGTH * 0.5 + 8);
+      ground.position.set(0, 0, -trailLength * 0.5 + 8);
       ground.receiveShadow = true;
       scene.add(ground);
 
-      // Instanced Forest Trees lining the trail & horizon (3-part composite instancing)
-      const treeCount = isTvOrMobileGpu ? 136 : 190;
-      const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.4, 6);
-      trunkGeo.translate(0, 1.2, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.95 });
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-      trunkInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
-
-      const lowerConeGeo = new THREE.ConeGeometry(1.55, 2.9, 7);
-      lowerConeGeo.translate(0, 3.2, 0);
-      const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02 });
-      const lowerConeInst = new THREE.InstancedMesh(lowerConeGeo, foliageMat, treeCount);
-      lowerConeInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
-
-      const upperConeGeo = new THREE.ConeGeometry(1.12, 2.35, 7);
-      upperConeGeo.translate(0, 4.75, 0);
-      const upperConeInst = new THREE.InstancedMesh(upperConeGeo, foliageMat, treeCount);
-
-      const treePalette = [0x15803d, 0x16a34a, 0x22c55e, 0x0f766e, 0x3f6212];
-      let seed = levelNumber * 1337 + 91;
+      let seed = levelNumber * 1337 + 91 + (isCity ? 503 : 0);
       const rand = () => {
         seed = (seed * 1664525 + 1013904223) % 4294967296;
         return seed / 4294967296;
       };
 
-      for (let i = 0; i < treeCount; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const distFromTrail = 5.4 + rand() * 22;
-        const tx = side * distFromTrail;
-        const tz = 10 - rand() * (TRAIL_LENGTH + 32);
-        const s = 0.85 + rand() * 0.45;
+      const disposableGeos: THREE.BufferGeometry[] = [groundGeo];
+      const disposableMats: THREE.Material[] = [groundMat];
 
-        _pos.set(tx, 0, tz);
-        _quat.setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0));
-        _scale.set(s, s * (0.9 + rand() * 0.25), s);
-        _mat4.compose(_pos, _quat, _scale);
+      if (isCity) {
+        // City High-Rise Skyscrapers flanking both sides of the street (1 draw call per layer!)
+        const bldgCount = Math.round((isTvOrMobileGpu ? 76 : 112) * lengthRatio);
+        const facadeTex = createBuildingFacadeTexture();
 
-        trunkInst.setMatrixAt(i, _mat4);
-        lowerConeInst.setMatrixAt(i, _mat4);
-        upperConeInst.setMatrixAt(i, _mat4);
+        const towerGeo = new THREE.BoxGeometry(1, 1, 1);
+        towerGeo.translate(0, 0.5, 0);
+        const towerMat = new THREE.MeshStandardMaterial({
+          map: facadeTex,
+          roughness: 0.45,
+          metalness: 0.22,
+        });
+        const towerInst = new THREE.InstancedMesh(towerGeo, towerMat, bldgCount);
+        towerInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
+        towerInst.receiveShadow = true;
 
-        _color.setHex(treePalette[Math.floor(rand() * treePalette.length)]);
-        lowerConeInst.setColorAt(i, _color);
-        _color.offsetHSL(0, 0, 0.05);
-        upperConeInst.setColorAt(i, _color);
+        const crownGeo = new THREE.BoxGeometry(0.72, 0.16, 0.72);
+        crownGeo.translate(0, 1.08, 0);
+        const crownMat = new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          roughness: 0.55,
+          metalness: 0.4,
+        });
+        const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, bldgCount);
+
+        const spireGeo = new THREE.CylinderGeometry(0.03, 0.06, 0.22, 6);
+        spireGeo.translate(0, 1.25, 0);
+        const spireMat = new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.6,
+          roughness: 0.25,
+        });
+        const spireInst = new THREE.InstancedMesh(spireGeo, spireMat, bldgCount);
+
+        const towerPalette = [0xf8fafc, 0xe2e8f0, 0xdbeafe, 0xcbd5e1, 0xe0e7ff, 0xf1f5f9];
+        for (let i = 0; i < bldgCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const rowLayer = i % 4 === 0 || i % 4 === 1 ? 0 : 1; // front & back city blocks
+          const bx = side * (rowLayer === 0 ? 9.5 + rand() * 4.5 : 16.5 + rand() * 8.5);
+          const bz = 14 - (i / bldgCount) * (trailLength + 44) + (rand() - 0.5) * 4.5;
+          const bw = 4.2 + rand() * 3.6;
+          const bd = 4.4 + rand() * 4.0;
+          const bh = (rowLayer === 0 ? 15 : 22) + rand() * 26;
+
+          _pos.set(bx, 0, bz);
+          _quat.identity();
+          _scale.set(bw, bh, bd);
+          _mat4.compose(_pos, _quat, _scale);
+
+          towerInst.setMatrixAt(i, _mat4);
+          crownInst.setMatrixAt(i, _mat4);
+          spireInst.setMatrixAt(i, _mat4);
+
+          _color.setHex(towerPalette[Math.floor(rand() * towerPalette.length)]);
+          towerInst.setColorAt(i, _color);
+        }
+        towerInst.computeBoundingSphere();
+        crownInst.computeBoundingSphere();
+        spireInst.computeBoundingSphere();
+        scene.add(towerInst, crownInst, spireInst);
+
+        // Tall Urban Streetlamps lining both sidewalks
+        const lampCount = Math.max(26, Math.round(24 * lengthRatio));
+        const poleGeo = new THREE.CylinderGeometry(0.07, 0.11, 3.6, 8);
+        poleGeo.translate(0, 1.8, 0);
+        const poleMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          roughness: 0.45,
+          metalness: 0.65,
+        });
+        const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount);
+        const bulbGeo = new THREE.SphereGeometry(0.22, 8, 8);
+        const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+        const lampBulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampCount);
+
+        for (let i = 0; i < lampCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const lx = side * 4.65;
+          const lz = -3 - i * (trailLength / lampCount);
+          _pos.set(lx, 0, lz);
+          _quat.identity();
+          _scale.setScalar(1);
+          _mat4.compose(_pos, _quat, _scale);
+          lampPoles.setMatrixAt(i, _mat4);
+
+          _pos.set(lx - side * 0.42, 3.5, lz);
+          _mat4.compose(_pos, _quat, _scale);
+          lampBulbs.setMatrixAt(i, _mat4);
+        }
+        lampPoles.computeBoundingSphere();
+        lampBulbs.computeBoundingSphere();
+        scene.add(lampPoles, lampBulbs);
+
+        // Sidewalk Planter Trees framing the avenues
+        const urbanTreeCount = Math.round((isTvOrMobileGpu ? 26 : 40) * lengthRatio);
+        const uTrunkGeo = new THREE.CylinderGeometry(0.14, 0.18, 1.5, 7);
+        uTrunkGeo.translate(0, 0.75, 0);
+        const uTrunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+        const uTrunkInst = new THREE.InstancedMesh(uTrunkGeo, uTrunkMat, urbanTreeCount);
+
+        const uCrownGeo = new THREE.IcosahedronGeometry(0.92, 1);
+        uCrownGeo.translate(0, 2.05, 0);
+        const uCrownMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+        const uCrownInst = new THREE.InstancedMesh(uCrownGeo, uCrownMat, urbanTreeCount);
+
+        for (let i = 0; i < urbanTreeCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const ux = side * 5.65;
+          const uz = -7 - i * (trailLength / urbanTreeCount);
+          _pos.set(ux, 0, uz);
+          _quat.setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0));
+          _scale.setScalar(0.85 + rand() * 0.3);
+          _mat4.compose(_pos, _quat, _scale);
+          uTrunkInst.setMatrixAt(i, _mat4);
+          uCrownInst.setMatrixAt(i, _mat4);
+        }
+        uTrunkInst.computeBoundingSphere();
+        uCrownInst.computeBoundingSphere();
+        scene.add(uTrunkInst, uCrownInst);
+
+        disposableGeos.push(towerGeo, crownGeo, spireGeo, poleGeo, bulbGeo, uTrunkGeo, uCrownGeo);
+        disposableMats.push(towerMat, crownMat, spireMat, poleMat, bulbMat, uTrunkMat, uCrownMat);
+      } else {
+        // Instanced Storybook Forest Trees (bark-textured gnarled trunks + layered rounded canopy crowns)
+        const treeCount = Math.round((isTvOrMobileGpu ? 116 : 168) * lengthRatio);
+        const barkTex = createBarkTexture();
+        const trunkGeo = new THREE.CylinderGeometry(0.28, 0.52, 3.0, 7);
+        trunkGeo.translate(0, 1.5, 0);
+        const trunkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92 });
+        const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+        trunkInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
+
+        const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.02 });
+        const lowerCanopyGeo = new THREE.IcosahedronGeometry(1.75, 1);
+        lowerCanopyGeo.scale(1.15, 0.82, 1.15);
+        lowerCanopyGeo.translate(0, 3.65, 0);
+        const canopyLowInst = new THREE.InstancedMesh(lowerCanopyGeo, foliageMat, treeCount);
+        canopyLowInst.castShadow = !isSoftwareGl && !isTvOrMobileGpu;
+
+        const upperCanopyGeo = new THREE.IcosahedronGeometry(1.32, 1);
+        upperCanopyGeo.scale(1.05, 0.88, 1.05);
+        upperCanopyGeo.translate(0.25, 4.95, -0.15);
+        const canopyHighInst = new THREE.InstancedMesh(upperCanopyGeo, foliageMat, treeCount);
+
+        const treePalette = [0x15803d, 0x16a34a, 0x22c55e, 0x4d7c0f, 0x0f766e];
+        for (let i = 0; i < treeCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const distFromTrail = 5.3 + rand() * 22;
+          const tx = side * distFromTrail;
+          const tz = 10 - rand() * (trailLength + 32);
+          const s = 0.9 + rand() * 0.55;
+
+          _pos.set(tx, 0, tz);
+          _quat.setFromEuler(new THREE.Euler(0, rand() * Math.PI * 2, 0));
+          _scale.set(s, s * (0.9 + rand() * 0.28), s);
+          _mat4.compose(_pos, _quat, _scale);
+
+          trunkInst.setMatrixAt(i, _mat4);
+          canopyLowInst.setMatrixAt(i, _mat4);
+          canopyHighInst.setMatrixAt(i, _mat4);
+
+          _color.setHex(treePalette[Math.floor(rand() * treePalette.length)]);
+          canopyLowInst.setColorAt(i, _color);
+          _color.offsetHSL(-0.02, 0.06, 0.09);
+          canopyHighInst.setColorAt(i, _color);
+        }
+        trunkInst.computeBoundingSphere();
+        canopyLowInst.computeBoundingSphere();
+        canopyHighInst.computeBoundingSphere();
+        scene.add(trunkInst, canopyLowInst, canopyHighInst);
+
+        // Instanced Trailside Ferns, Wildflowers & Cozy Hanging Lanterns (1 draw call per layer!)
+        const fernCount = Math.round((isTvOrMobileGpu ? 68 : 112) * lengthRatio);
+        const fernGeo = new THREE.ConeGeometry(0.45, 0.72, 5);
+        fernGeo.translate(0, 0.36, 0);
+        const fernMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+        const fernInst = new THREE.InstancedMesh(fernGeo, fernMat, fernCount);
+        for (let i = 0; i < fernCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const fx = side * (4.15 + rand() * 3.8);
+          const fz = 6 - rand() * (trailLength + 12);
+          const fs = 0.75 + rand() * 0.75;
+          _pos.set(fx, 0, fz);
+          _quat.setFromEuler(new THREE.Euler((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25));
+          _scale.set(fs * 1.2, fs, fs * 1.2);
+          _mat4.compose(_pos, _quat, _scale);
+          fernInst.setMatrixAt(i, _mat4);
+          _color.setHex(i % 3 === 0 ? 0x4ade80 : i % 2 === 0 ? 0x16a34a : 0x15803d);
+          fernInst.setColorAt(i, _color);
+        }
+        fernInst.computeBoundingSphere();
+        scene.add(fernInst);
+
+        const flowerCount = Math.round((isTvOrMobileGpu ? 58 : 88) * lengthRatio);
+        const flowerGeo = new THREE.SphereGeometry(0.14, 6, 5);
+        const flowerMat = new THREE.MeshStandardMaterial({
+          roughness: 0.4,
+          emissive: 0x3b82f6,
+          emissiveIntensity: 0.22,
+        });
+        const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
+        for (let i = 0; i < flowerCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const px = side * (3.9 + rand() * 3.0);
+          const pz = 4 - rand() * (trailLength + 8);
+          _pos.set(px, 0.22 + rand() * 0.14, pz);
+          _quat.identity();
+          _scale.setScalar(0.8 + rand() * 0.65);
+          _mat4.compose(_pos, _quat, _scale);
+          flowerInst.setMatrixAt(i, _mat4);
+          _color.setHex(i % 3 === 0 ? 0xfde047 : i % 2 === 0 ? 0x93c5fd : 0xf472b6);
+          flowerInst.setColorAt(i, _color);
+        }
+        flowerInst.computeBoundingSphere();
+        scene.add(flowerInst);
+
+        // Cozy Glowing Woodland Lantern Posts lining the path
+        const lanternCount = Math.max(24, Math.round(22 * lengthRatio));
+        const postGeo = new THREE.CylinderGeometry(0.06, 0.08, 1.9, 6);
+        postGeo.translate(0, 0.95, 0);
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+        const lanternPosts = new THREE.InstancedMesh(postGeo, postMat, lanternCount);
+        const orbGeo = new THREE.SphereGeometry(0.17, 8, 8);
+        const orbMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        const lanternOrbs = new THREE.InstancedMesh(orbGeo, orbMat, lanternCount);
+        for (let i = 0; i < lanternCount; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const lx = side * 4.35;
+          const lz = -4 - i * (trailLength / lanternCount);
+          _pos.set(lx, 0, lz);
+          _quat.identity();
+          _scale.setScalar(1);
+          _mat4.compose(_pos, _quat, _scale);
+          lanternPosts.setMatrixAt(i, _mat4);
+          _pos.set(lx - side * 0.12, 1.82, lz);
+          _mat4.compose(_pos, _quat, _scale);
+          lanternOrbs.setMatrixAt(i, _mat4);
+        }
+        lanternPosts.computeBoundingSphere();
+        lanternOrbs.computeBoundingSphere();
+        scene.add(lanternPosts, lanternOrbs);
+
+        disposableGeos.push(trunkGeo, lowerCanopyGeo, upperCanopyGeo, fernGeo, flowerGeo, postGeo, orbGeo);
+        disposableMats.push(trunkMat, foliageMat, fernMat, flowerMat, postMat, orbMat);
       }
-      trunkInst.computeBoundingSphere();
-      lowerConeInst.computeBoundingSphere();
-      upperConeInst.computeBoundingSphere();
-      scene.add(trunkInst, lowerConeInst, upperConeInst);
 
-      // Ambient floating forest fireflies
-      const fireflyCount = isTvOrMobileGpu ? 48 : 80;
+      // Soft Sunlit God-Ray Shafts slanting down over the path (dimmed automatically in misty/rainy weather)
+      const sunbeamTex = createSunbeamTexture();
+      const sunbeamsGroup = new THREE.Group();
+      const baseBeamOpacity = biomeMod === 3 ? 0.14 : 0.28;
+      const beamMat = new THREE.MeshBasicMaterial({
+        map: sunbeamTex,
+        transparent: true,
+        opacity: baseBeamOpacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const beamGeo = new THREE.PlaneGeometry(5.5, 16);
+      for (let i = 0; i < 4; i++) {
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.set(1.5 + (i % 2) * 2.2, 6.2, -10 - i * 11);
+        beam.rotation.set(0.12, 0.25, -0.34);
+        sunbeamsGroup.add(beam);
+      }
+      scene.add(sunbeamsGroup);
+      disposableGeos.push(beamGeo);
+      disposableMats.push(beamMat);
+
+      // Ambient Soft-Glow Firefly / City-Sparkle Fairy Lights
+      const glowTex = createGlowSpriteTexture();
+      const fireflyCount = Math.round((isTvOrMobileGpu ? 46 : 78) * lengthRatio);
       const fireflyGeo = new THREE.BufferGeometry();
       const fireflyPositions = new Float32Array(fireflyCount * 3);
       for (let i = 0; i < fireflyCount; i++) {
         fireflyPositions[i * 3] = (rand() - 0.5) * 18;
-        fireflyPositions[i * 3 + 1] = 0.8 + rand() * 4.2;
-        fireflyPositions[i * 3 + 2] = 4 - rand() * TRAIL_LENGTH;
+        fireflyPositions[i * 3 + 1] = 0.7 + rand() * 4.4;
+        fireflyPositions[i * 3 + 2] = 4 - rand() * trailLength;
       }
       fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
       const fireflyMat = new THREE.PointsMaterial({
-        color: 0xfef08a,
-        size: 0.16,
+        map: glowTex,
+        color: isCity ? 0xbae6fd : 0xfef08a,
+        size: 0.42,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       });
       const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
       scene.add(fireflies);
+      disposableGeos.push(fireflyGeo);
+      disposableMats.push(fireflyMat);
+
+      // Dynamic Weather Particles (1 draw call for rain streaks + 1 for rain splashes + 1 for drifting mist)
+      const rainCount = isTvOrMobileGpu ? 220 : 340;
+      const rainPositions = new Float32Array(rainCount * 6);
+      const rainSeeds = new Float32Array(rainCount * 3);
+      for (let i = 0; i < rainCount; i++) {
+        const rx = (rand() - 0.5) * 28;
+        const ry = rand() * 15;
+        const rz = 6 - rand() * 42;
+        rainSeeds[i * 3] = rx;
+        rainSeeds[i * 3 + 1] = ry;
+        rainSeeds[i * 3 + 2] = rz;
+        rainPositions[i * 6] = rx;
+        rainPositions[i * 6 + 1] = ry;
+        rainPositions[i * 6 + 2] = rz;
+        rainPositions[i * 6 + 3] = rx + 0.14;
+        rainPositions[i * 6 + 4] = ry + 0.85;
+        rainPositions[i * 6 + 5] = rz + 0.08;
+      }
+      const rainGeo = new THREE.BufferGeometry();
+      const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+      rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+      rainGeo.setAttribute('position', rainPosAttr);
+      const rainMat = new THREE.LineBasicMaterial({
+        color: 0xcbeafe,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+      rainLines.frustumCulled = false;
+      rainLines.visible = false;
+      scene.add(rainLines);
+
+      const splashCount = isTvOrMobileGpu ? 45 : 70;
+      const splashPositions = new Float32Array(splashCount * 3);
+      const splashPhases = new Float32Array(splashCount);
+      for (let i = 0; i < splashCount; i++) {
+        splashPositions[i * 3] = (rand() - 0.5) * 16;
+        splashPositions[i * 3 + 1] = 0.08;
+        splashPositions[i * 3 + 2] = 4 - rand() * 34;
+        splashPhases[i] = rand();
+      }
+      const splashGeo = new THREE.BufferGeometry();
+      const splashPosAttr = new THREE.BufferAttribute(splashPositions, 3);
+      splashPosAttr.setUsage(THREE.DynamicDrawUsage);
+      splashGeo.setAttribute('position', splashPosAttr);
+      const splashMat = new THREE.PointsMaterial({
+        map: glowTex,
+        color: 0xbae6fd,
+        size: 0.28,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const splashPoints = new THREE.Points(splashGeo, splashMat);
+      splashPoints.frustumCulled = false;
+      splashPoints.visible = false;
+      scene.add(splashPoints);
+
+      const mistTex = createMistParticleTexture();
+      const mistCount = isTvOrMobileGpu ? 58 : 88;
+      const mistPositions = new Float32Array(mistCount * 3);
+      const mistDrifts = new Float32Array(mistCount);
+      for (let i = 0; i < mistCount; i++) {
+        mistPositions[i * 3] = (rand() - 0.5) * 28;
+        mistPositions[i * 3 + 1] = 1.1 + rand() * 3.8;
+        mistPositions[i * 3 + 2] = 4 - rand() * 48;
+        mistDrifts[i] = (i % 2 === 0 ? 1 : -1) * (0.45 + rand() * 0.75);
+      }
+      const mistGeo = new THREE.BufferGeometry();
+      const mistPosAttr = new THREE.BufferAttribute(mistPositions, 3);
+      mistPosAttr.setUsage(THREE.DynamicDrawUsage);
+      mistGeo.setAttribute('position', mistPosAttr);
+      const mistMat = new THREE.PointsMaterial({
+        map: mistTex,
+        color: 0xe2e8f0,
+        size: 7.4,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mistPoints = new THREE.Points(mistGeo, mistMat);
+      mistPoints.frustumCulled = false;
+      mistPoints.visible = false;
+      scene.add(mistPoints);
+
+      disposableGeos.push(rainGeo, splashGeo, mistGeo);
+      disposableMats.push(rainMat, splashMat, mistMat);
 
       // Hero Explorer Rig
       const shadowTex = createContactShadowTexture();
       const hero: HeroRig = createHeroExplorer(shadowTex);
       scene.add(hero.root);
 
+      // Build Star Gate Checkpoints along the extended trail (3 gates on early levels, 4 gates from Level 3+)
+      const gateFractions = levelNumber >= 3 ? [0.26, 0.51, 0.76, 1.0] : [0.34, 0.68, 1.0];
+      const categoryCycle: Array<'math' | 'words' | 'science'> = ['math', 'words', 'science'];
+      const gates: GateCheckpoint[] = gateFractions.map((frac, idx) => {
+        const isEnd = idx === gateFractions.length - 1;
+        const gz = -(trailLength * frac);
+        const group = isCity
+          ? createCityPlazaGateAndCritter(critter)
+          : createStarGateAndCritter(critter);
+        if (!isEnd) {
+          const bonusCritter = group.getObjectByName('waitingCritter');
+          if (bonusCritter) bonusCritter.visible = false;
+        }
+        group.position.set(0, 0, gz);
+        scene.add(group);
+        return {
+          id: isEnd ? `end-${levelNumber}` : `gate-${levelNumber}-${idx}`,
+          z: gz,
+          isEnd,
+          group,
+          triggered: false,
+          open: false,
+          categoryHint: categoryCycle[(levelNumber + idx + runEntropy) % 3],
+        };
+      });
+      gatesRef.current = gates;
+
       // Populate Forest Trail Obstacles (Logs, Boulders, Bounce Mushrooms) & Collectibles (Star-Berries, Golden Acorns)
       const obstacles: ObstacleEntity[] = [];
       const collectibles: CollectibleEntity[] = [];
 
       const lanes = [-2.5, 0, 2.5];
-      for (let z = -12; z >= -(TRAIL_LENGTH - 14); z -= 11) {
+      for (let z = -12; z >= -(trailLength - 14); z -= 11) {
+        // Leave clear welcoming clearings around every Star Gate archway
+        if (gates.some((g) => Math.abs(z - g.z) < 5.5)) {
+          continue;
+        }
         const laneIdx = Math.floor(rand() * 3);
         const laneX = lanes[laneIdx];
         const roll = rand();
 
         if (roll < 0.45) {
-          const log = createFallenLogObstacle();
+          const log = isCity ? createCityBarrierObstacle() : createFallenLogObstacle();
           log.position.set(laneX, 0, z);
           scene.add(log);
           obstacles.push({
@@ -603,7 +1044,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
             clearedBonusAwarded: false,
           });
 
-          // Floating Star-Berry right above the log to reward hopping over!
+          // Floating Star-Berry right above the obstacle to reward hopping over!
           const berry = createStarberryCollectible();
           berry.position.set(laneX, 1.75, z);
           scene.add(berry);
@@ -619,7 +1060,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
             phase: rand() * Math.PI * 2,
           });
         } else if (roll < 0.78) {
-          const boulder = createBoulderObstacle();
+          const boulder = isCity ? createCityCrateObstacle() : createBoulderObstacle();
           boulder.position.set(laneX, 0, z);
           scene.add(boulder);
           obstacles.push({
@@ -633,7 +1074,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
             clearedBonusAwarded: false,
           });
         } else {
-          const mush = createBounceMushroom();
+          const mush = isCity ? createCityBouncePad() : createBounceMushroom();
           mush.position.set(laneX, 0, z);
           scene.add(mush);
           obstacles.push({
@@ -703,19 +1144,6 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         }
       }
 
-      // Mid-Trail Bonus Puzzle Gate (at halfway) & Final Star Gate Clearing (at end of forest trail)
-      const midGateZ = -(TRAIL_LENGTH * 0.5);
-      const midGateGroup = createStarGateAndCritter(critter);
-      const midCritter = midGateGroup.getObjectByName('waitingCritter');
-      if (midCritter) midCritter.visible = false; // mid-gate is bonus archway
-      midGateGroup.position.set(0, 0, midGateZ);
-      scene.add(midGateGroup);
-
-      const endGateZ = -TRAIL_LENGTH;
-      const endGateGroup = createStarGateAndCritter(critter);
-      endGateGroup.position.set(0, 0, endGateZ);
-      scene.add(endGateGroup);
-
       // Pooled 3D burst particles
       const particleGeo = new THREE.OctahedronGeometry(0.14, 0);
       const particles3D: Particle3D[] = Array.from({ length: 48 }, () => {
@@ -757,6 +1185,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         onGround: true,
         forwardSpeed: 0,
         runCycle: 0,
+        trailLength,
         hearts: MAX_HEARTS,
         score: initialScore,
         berriesCollected: 0,
@@ -766,16 +1195,19 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         hitstopTimer: 0,
         shakeTimer: 0,
         squashY: 1,
-        midGateTriggered: false,
-        endGateTriggered: false,
-        midGateOpen: false,
-        endGateOpen: false,
         finished: false,
         queuedJump: false,
         queuedGrab: false,
         actionBanner: '',
         actionBannerTimer: 0,
       };
+
+      // Weather Cycle State Machine (smoothly alternates between Clear, Misty, and Rainy)
+      const weatherPool: WeatherKind[] = ['clear', 'misty', 'rainy'];
+      let currentWeather: WeatherKind = 'clear';
+      let weatherTimer = 8 + rand() * 4;
+      let mistBlend = 0;
+      let rainBlend = 0;
 
       callbacksRef.current.onHudUpdate({
         hearts: MAX_HEARTS,
@@ -787,6 +1219,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         isRunning: false,
         isGrabbing: false,
         actionLabel: '',
+        weather: currentWeather,
       });
 
       if (!isSoftwareGl) {
@@ -997,10 +1430,10 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
                   sim.onGround = false;
                   sim.squashY = 1.38;
                   sim.score += 60;
-                  sim.actionBanner = 'SUPER BOUNCE +60!';
+                  sim.actionBanner = isCity ? 'SPRING BOOST +60!' : 'SUPER BOUNCE +60!';
                   sim.actionBannerTimer = 1.1;
                   soundEngine.playBounce();
-                  spawnBurst3D(ob.x, 0.8, ob.z, 0xfb7185, 12);
+                  spawnBurst3D(ob.x, 0.8, ob.z, isCity ? 0x38bdf8 : 0xfb7185, 12);
                   callbacksRef.current.onMissionEvent?.('bounce');
                 }
                 continue;
@@ -1105,35 +1538,24 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
               c.mesh.position.set(c.x, c.y, c.z);
             }
 
-            // 8. Star Gate Checkpoints (Mid-Forest Bonus Gate & End-of-Forest Rescue Gate)
-            if (!sim.midGateTriggered && sim.playerZ <= midGateZ + 2.1) {
-              sim.midGateTriggered = true;
-              const puzzle = generatePuzzle(
-                `mid-${levelNumber}`,
-                0,
-                0,
-                true,
-                flagsRef.current.ageTier,
-                flagsRef.current.track,
-                levelNumber * 73 + 11,
-                levelNumber
-              );
-              callbacksRef.current.onOpenPuzzle(puzzle);
-            }
-
-            if (!sim.endGateTriggered && sim.playerZ <= endGateZ + 2.4) {
-              sim.endGateTriggered = true;
-              const puzzle = generatePuzzle(
-                `end-${levelNumber}`,
-                0,
-                0,
-                false,
-                flagsRef.current.ageTier,
-                flagsRef.current.track,
-                levelNumber * 131 + 29,
-                levelNumber
-              );
-              callbacksRef.current.onOpenPuzzle(puzzle);
+            // 8. Multi-Gate Star Gate Checkpoints (Bonus Star Gates + Final Rescue Gate)
+            for (let gIdx = 0; gIdx < gates.length; gIdx++) {
+              const gate = gates[gIdx];
+              const triggerLead = gate.isEnd ? 2.4 : 2.1;
+              if (!gate.triggered && sim.playerZ <= gate.z + triggerLead) {
+                gate.triggered = true;
+                const puzzle = drawGatePuzzle({
+                  id: gate.id,
+                  isBonusChest: !gate.isEnd,
+                  ageTier: flagsRef.current.ageTier,
+                  track: flagsRef.current.track,
+                  seed: runEntropy + gIdx * 997 + levelNumber * 131,
+                  levelNumber,
+                  preferredCategory: gate.categoryHint,
+                });
+                callbacksRef.current.onOpenPuzzle(puzzle);
+                break;
+              }
             }
           }
         } else if (navigator.getGamepads) {
@@ -1149,16 +1571,23 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           sim.gamepadGrabPrev = anyGrabBtn;
         }
 
-        // Update Gate Portals when unlocked
-        const midPortal = midGateGroup.getObjectByName('gatePortal');
-        if (midPortal) midPortal.visible = !sim.midGateOpen;
-        const endPortal = endGateGroup.getObjectByName('gatePortal');
-        if (endPortal) endPortal.visible = !sim.endGateOpen;
-
-        const waitingCritter = endGateGroup.getObjectByName('waitingCritter');
-        if (waitingCritter) {
-          waitingCritter.position.y = 0.35 + Math.abs(Math.sin(now * 0.004)) * 0.25;
+        // Update Gate Portals when unlocked & animate swirling cosmic vortex
+        for (const gate of gates) {
+          const portal = gate.group.getObjectByName('gatePortal');
+          if (portal) {
+            portal.visible = !gate.open;
+            if (portal.visible) portal.rotation.z -= dt * 0.85;
+          }
+          if (gate.isEnd) {
+            const waitingCritter = gate.group.getObjectByName('waitingCritter');
+            if (waitingCritter) {
+              waitingCritter.position.y = 0.36 + Math.abs(Math.sin(now * 0.004)) * 0.25;
+            }
+          }
         }
+
+        // Slide sunlit canopy god-ray window smoothly alongside the player
+        sunbeamsGroup.position.z = Math.round(sim.playerZ / 10) * 10;
 
         // Update 3D Hero Rig transforms & running kinematics
         hero.root.position.set(sim.playerX, 0, sim.playerZ);
@@ -1234,14 +1663,117 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           camera.updateProjectionMatrix();
         }
 
+        // Dynamic Weather Cycle: randomly shifts between Clear, Misty, and Rainy
+        if (!pausedOrModal) {
+          weatherTimer -= dt;
+          if (weatherTimer <= 0) {
+            const others = weatherPool.filter((w) => w !== currentWeather);
+            currentWeather = others[Math.floor(Math.random() * others.length)];
+            weatherTimer = 12 + Math.random() * 7;
+          }
+        }
+        mistBlend = THREE.MathUtils.damp(mistBlend, currentWeather === 'misty' ? 1 : 0, 1.4, dt);
+        rainBlend = THREE.MathUtils.damp(rainBlend, currentWeather === 'rainy' ? 1 : 0, 1.4, dt);
+
+        // Blend Fog, Sunlight, Hemisphere Ambient, God-Rays, and Exposure cleanly without allocations
+        _workColor.copy(_clearFogColor).lerp(_mistFogColor, mistBlend).lerp(_rainFogColor, rainBlend);
+        sceneFog.color.copy(_workColor);
+        sceneFog.density =
+          clearFogDensity +
+          mistBlend * (mistFogDensity - clearFogDensity) +
+          rainBlend * (rainFogDensity - clearFogDensity);
+
+        sunLight.color.copy(_clearSunColor).lerp(_mistSunColor, mistBlend).lerp(_rainSunColor, rainBlend);
+        sunLight.intensity =
+          baseSunIntensity + mistBlend * (1.08 - baseSunIntensity) + rainBlend * (0.72 - baseSunIntensity);
+
+        hemi.color.copy(_clearHemiSky).lerp(_mistHemiSky, mistBlend).lerp(_rainHemiSky, rainBlend);
+        hemi.groundColor.copy(_clearHemiGround).lerp(_mistHemiGround, mistBlend).lerp(_rainHemiGround, rainBlend);
+        hemi.intensity =
+          baseHemiIntensity + mistBlend * (0.86 - baseHemiIntensity) + rainBlend * (0.68 - baseHemiIntensity);
+
+        beamMat.opacity = Math.max(0, baseBeamOpacity * (1 - mistBlend * 0.72 - rainBlend));
+        renderer.toneMappingExposure = 1.12 - mistBlend * 0.14 - rainBlend * 0.24;
+
+        // Rain Particle Animation (streaks + ground splash droplets)
+        const rainOpacity = rainBlend * 0.68;
+        rainLines.visible = rainOpacity > 0.02;
+        splashPoints.visible = rainOpacity > 0.05;
+        if (rainLines.visible) {
+          rainMat.opacity = rainOpacity;
+          splashMat.opacity = rainBlend * 0.55;
+          if (!pausedOrModal) {
+            for (let i = 0; i < rainCount; i++) {
+              let rx = rainSeeds[i * 3];
+              let ry = rainSeeds[i * 3 + 1] - (18 + (i % 5) * 1.5) * dt;
+              let rz = rainSeeds[i * 3 + 2];
+              rx -= 2.2 * dt;
+
+              if (ry < 0) {
+                ry += 15;
+                rx = sim.playerX + (((i * 73) % 280) / 10 - 14);
+                rz = sim.playerZ + 6 - ((i * 41) % 42);
+              } else {
+                if (rz > sim.playerZ + 7) rz -= 42;
+                else if (rz < sim.playerZ - 35) rz += 42;
+                if (rx > sim.playerX + 14.5) rx -= 29;
+                else if (rx < sim.playerX - 14.5) rx += 29;
+              }
+              rainSeeds[i * 3] = rx;
+              rainSeeds[i * 3 + 1] = ry;
+              rainSeeds[i * 3 + 2] = rz;
+
+              const pIdx = i * 6;
+              rainPositions[pIdx] = rx;
+              rainPositions[pIdx + 1] = ry;
+              rainPositions[pIdx + 2] = rz;
+              rainPositions[pIdx + 3] = rx + 0.14;
+              rainPositions[pIdx + 4] = ry + 0.88;
+              rainPositions[pIdx + 5] = rz + 0.08;
+            }
+            rainPosAttr.needsUpdate = true;
+
+            for (let i = 0; i < splashCount; i++) {
+              splashPhases[i] += dt * (2.6 + (i % 4) * 0.5);
+              if (splashPhases[i] >= 1) {
+                splashPhases[i] -= 1;
+                splashPositions[i * 3] = sim.playerX + (((i * 97) % 160) / 10 - 8);
+                splashPositions[i * 3 + 2] = sim.playerZ + 4 - ((i * 53) % 34);
+              }
+              splashPositions[i * 3 + 1] = 0.04 + Math.sin(splashPhases[i] * Math.PI) * 0.22;
+            }
+            splashPosAttr.needsUpdate = true;
+          }
+        }
+
+        // Misty Cloud Wisps drifting gently over trail
+        const mistOpacity = mistBlend * 0.36;
+        mistPoints.visible = mistOpacity > 0.02;
+        if (mistPoints.visible) {
+          mistMat.opacity = mistOpacity;
+          if (!pausedOrModal) {
+            for (let i = 0; i < mistCount; i++) {
+              let mx = mistPositions[i * 3] + mistDrifts[i] * dt;
+              let mz = mistPositions[i * 3 + 2];
+              if (mx > sim.playerX + 15) mx -= 30;
+              else if (mx < sim.playerX - 15) mx += 30;
+              if (mz > sim.playerZ + 6) mz -= 48;
+              else if (mz < sim.playerZ - 42) mz += 48;
+              mistPositions[i * 3] = mx;
+              mistPositions[i * 3 + 2] = mz;
+            }
+            mistPosAttr.needsUpdate = true;
+          }
+        }
+
         // Sync HUD every ~100ms ONLY when values actually change (avoids useless React re-renders on TV CPUs)
         hudSyncAccum += dt;
         if (hudSyncAccum >= 0.1) {
           hudSyncAccum = 0;
-          const pct = Math.min(100, Math.max(0, Math.round((-sim.playerZ / TRAIL_LENGTH) * 100)));
+          const pct = Math.min(100, Math.max(0, Math.round((-sim.playerZ / trailLength) * 100)));
           const isRunning = sim.forwardSpeed > 1.2;
           const isGrabbing = sim.grabTimer > 0;
-          const sig = `${sim.hearts}|${sim.berriesCollected}|${sim.score}|${pct}|${isRunning}|${isGrabbing}|${sim.actionBanner}`;
+          const sig = `${sim.hearts}|${sim.berriesCollected}|${sim.score}|${pct}|${isRunning}|${isGrabbing}|${sim.actionBanner}|${currentWeather}`;
           if (sig !== lastHudSignature) {
             lastHudSignature = sig;
             callbacksRef.current.onHudUpdate({
@@ -1254,6 +1786,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
               isRunning,
               isGrabbing,
               actionLabel: sim.actionBanner,
+              weather: currentWeather,
             });
           }
         }
@@ -1273,7 +1806,10 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
         clearTimeout(frameId);
         window.removeEventListener('resize', handleResize);
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+        for (const g of disposableGeos) g.dispose();
+        for (const m of disposableMats) m.dispose();
         envTex.dispose();
+        skyTex.dispose();
         groundTex.dispose();
         shadowTex.dispose();
         renderer.dispose();
@@ -1281,7 +1817,7 @@ export const Forest3DCanvas = React.forwardRef<Forest3DHandle, Forest3DCanvasPro
           container.removeChild(renderer.domElement);
         }
       };
-    }, [levelNumber, initialScore]);
+    }, [levelNumber, initialScore, scenario]);
 
     // Swipe up on 3D canvas triggers Jump on tablets
     const swipeStartRef = useRef<{ x: number; y: number } | null>(null);

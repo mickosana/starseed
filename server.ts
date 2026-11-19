@@ -1,7 +1,8 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -14,6 +15,7 @@ const MAX_TTS_CACHE = 300;
 
 let liteTtsBlockedUntil = 0;
 let flashTtsBlockedUntil = 0;
+let puzzleQuotaBlockedUntil = 0;
 
 function parseRetryAfterMs(errMessage: string): number {
   const match = errMessage.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);
@@ -159,6 +161,20 @@ async function generateTtsWithModel(
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/starseed-valley-promo.mp4', (req: Request, res: Response) => {
+    const clipPath =
+      '/.aistudio/artifacts/brain/878e8618-bfdd-4341-95a7-b9491a1cf4ca/starseed-valley-family-promo.mp4';
+    if (!fs.existsSync(clipPath)) {
+      res.status(404).send('Video clip not found.');
+      return;
+    }
+    res.setHeader('Content-Type', 'video/mp4');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', 'attachment; filename="Starseed-Valley-Promo.mp4"');
+    }
+    res.sendFile(clipPath, { dotfiles: 'allow' });
+  });
 
   app.get('/api/tts/status', (_req: Request, res: Response) => {
     const ai = getGeminiClient();
@@ -424,6 +440,196 @@ async function startServer() {
         res.write(`${JSON.stringify({ error: message })}\n`);
         res.end();
       }
+    }
+  });
+
+  app.post('/api/puzzles', async (req: Request, res: Response) => {
+    try {
+      const ageTier =
+        req.body?.ageTier === 'sprout' || req.body?.ageTier === 'master'
+          ? (req.body.ageTier as 'sprout' | 'master')
+          : 'explorer';
+      const track =
+        req.body?.track === 'math' ||
+        req.body?.track === 'words' ||
+        req.body?.track === 'science'
+          ? (req.body.track as 'math' | 'words' | 'science')
+          : 'mixed';
+      const levelNumber = Math.max(1, Math.min(99, Number(req.body?.levelNumber) || 1));
+      const count = Math.max(4, Math.min(12, Number(req.body?.count) || 8));
+      const avoidPrompts = Array.isArray(req.body?.avoidPrompts)
+        ? req.body.avoidPrompts
+            .filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0)
+            .slice(0, 30)
+        : [];
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+          code: 'NO_API_KEY',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      if (puzzleQuotaBlockedUntil > now) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((puzzleQuotaBlockedUntil - now) / 1000));
+        res.status(429).json({
+          error: 'AI question generator cooldown active.',
+          code: 'QUOTA_EXCEEDED',
+          retryAfterSeconds,
+        });
+        return;
+      }
+
+      const tierSpec =
+        ageTier === 'sprout'
+          ? 'Ages 4-6 (very short playful words, single-digit adding/taking away up to 12, simple animal/plant/sky nature facts, 1-2 word answer choices).'
+          : ageTier === 'explorer'
+            ? 'Ages 7-9 (grade 2-4 vocabulary, compound words/antonyms/prefixes, multiplication/division/missing addends, solar system/habitats/states of matter, concise choices).'
+            : 'Ages 10+ (academic Greek/Latin roots, order of operations, fractions/percentages, perimeter/area, physics/biology/earth science, distinct concise choices).';
+
+      const trackSpec =
+        track === 'mixed'
+          ? 'Mix roughly evenly across categories "math", "words", and "science".'
+          : `All puzzles MUST belong strictly to category "${track}".`;
+
+      const avoidBlock =
+        avoidPrompts.length > 0
+          ? `\nDo NOT repeat or closely paraphrase any of these already-seen questions:\n- ${avoidPrompts.join('\n- ')}`
+          : '';
+
+      const userPrompt =
+        `Generate ${count} unique, kid-friendly woodland-adventure trivia & puzzle questions for Level ${levelNumber} of "Starseed Valley".\n` +
+        `Difficulty tier: ${ageTier} — ${tierSpec}\n` +
+        `Subject track: ${trackSpec}\n` +
+        `Rules:\n` +
+        `- Keep prompts crisp (under 110 characters) and choices concise (1 to 4 words each).\n` +
+        `- Never use trick wording. Every correctAnswer must be unambiguously right, and both wrongAnswers must be clearly distinct from correctAnswer and from each other.\n` +
+        `- Set equationText to a short equation like "7 × 4 = ?" only when helpful for math, otherwise empty string "".` +
+        avoidBlock;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userPrompt,
+        config: {
+          systemInstruction:
+            'You are an educational children game designer creating fresh, accurate, joyful multiple-choice puzzles.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                category: {
+                  type: Type.STRING,
+                  description: 'Must be exactly "math", "words", or "science".',
+                },
+                title: {
+                  type: Type.STRING,
+                  description: 'Short 2 to 3 word puzzle title.',
+                },
+                prompt: {
+                  type: Type.STRING,
+                  description: 'Clear, cheerful question text under 110 characters.',
+                },
+                equationText: {
+                  type: Type.STRING,
+                  description: 'Optional short math equation like "8 × 3 = ?" or empty string.',
+                },
+                correctAnswer: {
+                  type: Type.STRING,
+                  description: 'Short accurate answer string (1-4 words).',
+                },
+                wrongAnswers: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: 'Exactly 2 plausible but clearly incorrect distractor strings.',
+                },
+                hint: {
+                  type: Type.STRING,
+                  description: 'One short helpful sentence that guides without giving away the word.',
+                },
+                funFact: {
+                  type: Type.STRING,
+                  description: 'One cheerful educational sentence shown after solving.',
+                },
+              },
+              required: [
+                'category',
+                'title',
+                'prompt',
+                'equationText',
+                'correctAnswer',
+                'wrongAnswers',
+                'hint',
+                'funFact',
+              ],
+            },
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '[]').trim());
+      if (!Array.isArray(parsed)) {
+        res.status(502).json({ error: 'Invalid AI puzzle response format.', code: 'AI_ERROR' });
+        return;
+      }
+
+      const cleanPuzzles = parsed
+        .map((item) => {
+          const cat =
+            item?.category === 'math' || item?.category === 'words' || item?.category === 'science'
+              ? item.category
+              : track === 'mixed'
+                ? 'science'
+                : track;
+          const title = typeof item?.title === 'string' ? item.title.trim().slice(0, 48) : '';
+          const prompt = typeof item?.prompt === 'string' ? item.prompt.trim().slice(0, 180) : '';
+          const answer = typeof item?.correctAnswer === 'string' ? item.correctAnswer.trim().slice(0, 48) : '';
+          const eq = typeof item?.equationText === 'string' ? item.equationText.trim().slice(0, 40) : '';
+          const wrongs = Array.isArray(item?.wrongAnswers)
+            ? item.wrongAnswers
+                .filter((w: unknown): w is string => typeof w === 'string' && w.trim().length > 0)
+                .map((w: string) => w.trim().slice(0, 48))
+                .filter((w: string) => w.toLowerCase() !== answer.toLowerCase())
+            : [];
+          const uniqueWrongs = Array.from(new Set<string>(wrongs)).slice(0, 2);
+          const hint = typeof item?.hint === 'string' ? item.hint.trim().slice(0, 140) : '';
+          const funFact = typeof item?.funFact === 'string' ? item.funFact.trim().slice(0, 160) : '';
+
+          if (!title || !prompt || !answer || uniqueWrongs.length < 2 || !hint || !funFact) {
+            return null;
+          }
+          return {
+            category: cat,
+            title,
+            prompt,
+            equationText: eq || undefined,
+            correctAnswer: answer,
+            wrongAnswers: uniqueWrongs as [string, string],
+            hint,
+            funFact,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      res.json({ puzzles: cleanPuzzles, model: 'gemini-4-hydrogen' });
+    } catch (err: unknown) {
+      const { isQuota, message } = isQuotaError(err);
+      if (isQuota) {
+        puzzleQuotaBlockedUntil = Date.now() + parseRetryAfterMs(message);
+        console.warn('[/api/puzzles] Gemini quota reached; client will continue using expanded local banks.');
+        res.status(429).json({
+          error: 'AI question quota reached.',
+          code: 'QUOTA_EXCEEDED',
+        });
+        return;
+      }
+      console.error('[/api/puzzles error]', message);
+      res.status(502).json({ error: message, code: 'AI_ERROR' });
     }
   });
 

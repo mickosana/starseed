@@ -7,6 +7,8 @@ export type GameScreen =
 
 export type AgeTier = 'sprout' | 'explorer' | 'master';
 export type LearningTrack = 'mixed' | 'math' | 'words' | 'science';
+export type ScenarioKind = 'forest' | 'city';
+export type WeatherKind = 'clear' | 'misty' | 'rainy';
 
 export type TileType =
   | 'grass'
