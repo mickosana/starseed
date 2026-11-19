@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Starseed Valley</string>
+    <string name="title_activity_main">Starseed Valley</string>
+    <string name="package_name">com.starseedvalley.game</string>
+    <string name="custom_url_scheme">com.starseedvalley.game</string>
+</resources>

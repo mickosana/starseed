@@ -1,0 +1,8 @@
+{
+  "name": "Starseed Valley",
+  "description": "A 2D storybook action-puzzle and learning adventure designed for kids on Android TV remotes and tablets.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
